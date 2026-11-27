@@ -381,7 +381,7 @@ export async function render(root, { params }) {
     digestCtl = new AbortController(); tab = 'digest';
     let tick = 0;
     try {
-      const r = await makeDigest({ weekly, signal: digestCtl.signal, minItems: weekly ? 3 : 1, onText: (draft) => { if (weekly) weekDraft = draft; else digestDraft = draft; if (++tick % 6 === 0) { const box = root.querySelector(`[data-sg-draft="${weekly ? 'week' : 'day'}"]`); if (box) box.innerHTML = md(draft); } } });
+      const r = await makeDigest({ weekly, signal: digestCtl.signal, minItems: weekly ? 3 : 1, markRead: !weekly, onText: (draft) => { if (weekly) weekDraft = draft; else digestDraft = draft; if (++tick % 6 === 0) { const box = root.querySelector(`[data-sg-draft="${weekly ? 'week' : 'day'}"]`); if (box) box.innerHTML = md(draft); } } });
       if (r === null) toast('Нет записей для сводки — обновите ленту');
     } catch (e) {
       if (e.name !== 'AbortError') { if (weekly) weekError = String(e.message || e); else digestError = String(e.message || e); }

@@ -114,7 +114,8 @@ export async function brief(id, { signal, maxChars = 7000 } = {}) {
 let digestBusyKind = null;
 export const digestBusy = () => digestBusyKind;
 // Сводка за день (weekly=false) или неделю. onText — поток текста для отрисовки. Возвращает { text, items } или null, если нечего собирать.
-export async function makeDigest({ weekly = false, signal, onText, minItems = 1 } = {}) {
+// markRead — отметить записи сводки прочитанными (только когда сводку собрали вручную; утренняя сводка ленту не трогает).
+export async function makeDigest({ weekly = false, signal, onText, minItems = 1, markRead = false } = {}) {
   if (digestBusyKind || !aiReady()) return null;
   const s = db.settings();
   const input = weekly ? digestInput({ hours: 168, limit: 70, maxChars: 14000 }) : digestInput({ hours: Number(s.signalsHours) || 24 });
@@ -126,7 +127,7 @@ export async function makeDigest({ weekly = false, signal, onText, minItems = 1 
     const text = cleanDigest(raw);
     const rec = { text, itemIds: input.items.map(i => i.id), provider: aiProvider(), period: input.period, kind: weekly ? 'week' : 'day' };
     saveDigest(rec);
-    if (!weekly) for (const i of input.items) if (!i.read) db.update('signalItems', i.id, { read: true });
+    if (!weekly && markRead) for (const i of input.items) if (!i.read) db.update('signalItems', i.id, { read: true });
     return { text, items: input.items };
   } catch (e) {
     if (e.name === 'AbortError' && draft.trim()) { saveDigest({ text: cleanDigest(draft.trim()), itemIds: input.items.map(i => i.id), provider: aiProvider(), period: input.period, kind: weekly ? 'week' : 'day' }); return { text: draft.trim(), items: input.items }; }
