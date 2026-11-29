@@ -3,7 +3,8 @@
 // Идеи живут в этой же коллекции (`type: 'idea'`), вкладка «Идеи» — в ideas.js.
 import { db } from '../db.js';
 import { esc, icon, modal, field, formRow, toast, on, today, fmtDate, sortBy, plural, tabs, statLine, emptyAction, pageMenu } from '../ui.js';
-import { NOTE_TYPES, NOTE_TYPE_OPTIONS, MEETING_KINDS, addNote, personName } from '../model.js';
+import { NOTE_TYPES, NOTE_TYPE_OPTIONS, MEETING_KINDS, addNote, addTask, personName } from '../model.js';
+import { renderMarkup } from './kb.js';
 import { renderIdeas, bindIdeas, openIdeaModal, IDEA_STATUSES, ideaMeta, syncFilterDetails } from './ideas.js';
 
 export const title = 'Заметки';
@@ -198,7 +199,7 @@ function noteCard(n, { showSource = true } = {}) {
     </div>
     <button type="button" class="ncard-title" data-action="edit" data-id="${esc(n.id)}">${esc(n.title || 'Без названия')}</button>
     ${showSource && n.sourceTitle ? `<div class="tiny muted ncard-src">${esc(n.sourceTitle)}${n.sourceAuthor ? ` · ${esc(n.sourceAuthor)}` : ''}${n.rating ? ` · <span class="warn">${stars(n.rating)}</span>` : ''}${n.sourceUrl ? ` · <a class="link" href="${esc(n.sourceUrl)}" target="_blank" rel="noopener">ссылка</a>` : ''}</div>` : ''}
-    ${text ? `<div class="small ${asQuote ? 'ncard-quote' : 'muted'}" style="white-space:pre-wrap">${esc(text)}</div>` : ''}
+    ${text ? (isOpen || !long ? `<div class="small ncard-body ${asQuote ? 'ncard-quote' : 'muted'}">${renderMarkup(text, { linkPages: false })}</div>` : `<div class="small ${asQuote ? 'ncard-quote' : 'muted'}" style="white-space:pre-wrap">${esc(text.replace(/\*\*/g, '').replace(/^#+\s*/gm, ''))}</div>`) : ''}
     ${long ? `<button type="button" class="link" data-action="toggle" data-id="${esc(n.id)}">${isOpen ? 'Свернуть' : 'Читать дальше'}</button>` : ''}
     ${type === 'idea' ? ideaMeta(n) : ''}
     ${type === 'meeting' && n.next ? `<div class="tiny"><span class="faint">Дальше:</span> ${esc(n.next)}</div>` : ''}
@@ -208,8 +209,12 @@ function noteCard(n, { showSource = true } = {}) {
       ${goal ? `<span class="pill">${icon('target')} ${esc(goal.title)}</span>` : ''}
     </div>` : ''}
     ${(n.tags || []).length ? `<div class="row wrap" style="gap:5px">${n.tags.map(t => `<button type="button" class="tag ${tagFilter === t ? 'active' : ''}" data-action="tag" data-tag="${esc(t)}">#${esc(t)}</button>`).join('')}</div>` : ''}
-    <div class="row wrap ncard-foot" style="gap:10px;margin-top:auto">
-      ${kbPage ? `<a class="link" href="#/kb?page=${esc(kbPage.id)}">${icon('folder')} в базе знаний: ${esc(kbPage.title)}</a>` : `<button type="button" class="link faint" data-action="to-kb" data-id="${esc(n.id)}">→ в базу знаний</button>`}
+    <div class="row wrap ncard-foot" style="gap:6px;margin-top:auto;align-items:center">
+      <button type="button" class="chip xs ${n.pinned ? 'active good' : ''}" data-action="pin-toggle" data-id="${esc(n.id)}" title="${n.pinned ? 'Убрать из важного' : 'Важное: держать сверху и не терять'}">${icon('star')} ${n.pinned ? 'важное' : 'в важное'}</button>
+      <button type="button" class="chip xs" data-action="to-task" data-id="${esc(n.id)}" title="Создать задачу из этой заметки">${icon('check')} в задачу</button>
+      ${type !== 'idea' ? `<button type="button" class="chip xs" data-action="to-idea" data-id="${esc(n.id)}" title="Перенести в идеи">${icon('zap')} в идеи</button>` : ''}
+      ${kbPage ? `<a class="chip xs" href="#/kb?page=${esc(kbPage.id)}">${icon('folder')} в базе знаний</a>` : `<button type="button" class="chip xs" data-action="to-kb" data-id="${esc(n.id)}">${icon('folder')} в базу знаний</button>`}
+      <button type="button" class="chip xs ncard-del" data-action="delete" data-id="${esc(n.id)}" title="Удалить заметку" style="margin-left:auto">${icon('trash')} удалить</button>
     </div>
   </div>`;
 }
@@ -347,6 +352,15 @@ export async function render(root, { params = {}, internal = false } = {}) {
   on(page, 'click', '[data-action="i-new"]', () => openIdeaModal(null));
   on(page, 'click', '[data-action="edit"]', (e, b) => { const n = db.get('notes', b.dataset.id); if (!n) return; n.type === 'idea' ? openIdeaModal(n) : openNoteModal(n); });
   on(page, 'click', '[data-action="toggle"]', (e, b) => { expanded.has(b.dataset.id) ? expanded.delete(b.dataset.id) : expanded.add(b.dataset.id); rerender(); });
+  on(page, 'click', '[data-action="pin-toggle"]', (e, b) => { const n = db.get('notes', b.dataset.id); if (!n) return; db.update('notes', n.id, { pinned: !n.pinned }); toast(n.pinned ? 'Убрано из важного' : 'Отмечено как важное'); });
+  on(page, 'click', '[data-action="to-task"]', (e, b) => {
+    const n = db.get('notes', b.dataset.id); if (!n) return;
+    const body = String(n.body || '').replace(/\*\*/g, '');
+    const t = addTask({ title: n.title || body.split('\n')[0].slice(0, 120), notes: body.slice(0, 400), tags: [...new Set([...(n.tags || []), 'из заметки'])], personId: n.personId || null, projectId: n.projectId || null, link: { kind: 'note', noteId: n.id, label: n.title } });
+    toast(t ? 'Задача добавлена в инбокс' : 'Не удалось создать задачу');
+  });
+  on(page, 'click', '[data-action="to-idea"]', (e, b) => { const n = db.get('notes', b.dataset.id); if (!n) return; db.update('notes', n.id, { type: 'idea', status: 'new', impact: n.impact || 2, effort: n.effort || 2 }); toast('Перенесено в идеи'); });
+  on(page, 'click', '[data-action="delete"]', (e, b) => { const n = db.get('notes', b.dataset.id); if (!n) return; if (!confirm(`Удалить «${n.title || 'заметку'}»? Это нельзя отменить.`)) return; db.remove('notes', n.id); toast('Удалено'); });
   on(page, 'click', '[data-action="type"]', (e, b) => { typeFilter = b.dataset.type; rerender(); });
   on(page, 'click', '[data-action="src"]', (e, b) => { srcFilter = b.dataset.src; rerender(); });
   on(page, 'click', '[data-action="tag"]', (e, b) => { tagFilter = b.dataset.tag && b.dataset.tag !== tagFilter ? b.dataset.tag : null; rerender(); });

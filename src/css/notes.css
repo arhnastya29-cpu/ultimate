@@ -64,3 +64,14 @@ details.nfilter > summary svg { width: 14px; height: 14px; }
   .nsearch select.input { max-width: none; width: 100%; }
   .ncard-links button.pill, .nactive button.pill { min-height: 32px; }
 }
+
+/* Текст раскрытой заметки с разметкой (жирный, списки, заголовки) и кнопки действий */
+.ncard-body { line-height: 1.5; }
+.ncard-body p { margin: 0 0 6px; }
+.ncard-body ul, .ncard-body ol { margin: 0 0 6px; padding-left: 18px; }
+.ncard-body li { margin-bottom: 3px; }
+.ncard-body .kb-h { font-size: 12.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-3); margin: 10px 0 4px; font-weight: 700; }
+.ncard-body b { color: var(--fg); }
+.ncard-foot .chip.xs { min-height: 30px; }
+.ncard-del:hover { color: var(--bad); border-color: var(--bad); }
+.ncard.is-pinned { border-left: 3px solid var(--good); }
