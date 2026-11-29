@@ -10,7 +10,7 @@ import {
   lastRefreshAt, staleFor, digestInput, digests, todayDigest, weekDigest, probeLocal, bridgeStatus, proxyMode, prune,
   topics, DEFAULT_TOPICS, untagged, dupsOf, isPrimary, vote, isTop, focusTerms, matchesFocus, sourceStats, cleanDigest, untranslated, titleOf, summaryOf,
 } from '../signals.js';
-import { tagNew, isTagging, tagProgress, brief, isBriefing, makeDigest, digestBusy, isMorningRun, translateNew, isTranslating, translateProgress } from '../signals-ai.js';
+import { tagNew, isTagging, tagProgress, brief, isBriefing, makeDigest, digestBusy, isMorningRun, translateNew, isTranslating, translateProgress, canTranslate, translateMode } from '../signals-ai.js';
 
 export const title = 'Сигналы';
 
@@ -103,7 +103,7 @@ function feedView() {
       <div class="chips nchips">${chips.join('')}</div>
       <div class="row wrap" style="gap:6px">
         ${left && aiReady() && !tp ? `<button type="button" class="btn sm secondary" data-action="sg-tag">${icon('zap')} Разметить</button>` : ''}
-        ${trLeft && aiReady() && !trp ? `<button type="button" class="btn sm secondary" data-action="sg-translate">${icon('zap')} Перевести</button>` : ''}
+        ${trLeft && canTranslate() && !trp ? `<button type="button" class="btn sm secondary" data-action="sg-translate" title="${translateMode() === 'web' ? 'Через Google Переводчик (модель недоступна)' : 'Локальной моделью'}">${icon('zap')} Перевести</button>` : ''}
         ${unread && filter !== 'saved' && filter !== 'useful' ? `<button type="button" class="btn sm secondary" data-action="sg-read-all">${icon('check')} Прочитано всё</button>` : ''}
       </div>
     </div>
@@ -185,6 +185,7 @@ function digestView() {
     <label class="row tiny muted" style="gap:8px;margin-top:6px"><input type="checkbox" data-sg-autodigest ${s.signalsAutoDigest !== false ? 'checked' : ''}> Собирать сводку дня самой при первом открытии приложения</label>
     <label class="row tiny muted" style="gap:8px;margin-top:6px"><input type="checkbox" data-sg-weekly ${s.signalsWeekly !== false ? 'checked' : ''}> Обзор недели по понедельникам</label>
     <label class="row tiny muted" style="gap:8px;margin-top:6px"><input type="checkbox" data-sg-translate ${s.signalsTranslate !== false ? 'checked' : ''}> Переводить новости не на русском (заголовок и анонс; оригинал виден по клику на заголовок)</label>
+    <label class="row tiny muted" style="gap:8px;margin-top:6px"><input type="checkbox" data-sg-translate-web ${s.signalsTranslateWeb !== false ? 'checked' : ''}> Если модель недоступна (телефон) — переводить через Google Переводчик. Уходят только тексты новостей.</label>
   </div>`;
   const past = [...digests('day').filter(d => d.id !== dg?.id), ...digests('week').filter(d => d.id !== wk?.id)].sort((a, b) => String(b.date).localeCompare(String(a.date)));
   const history = past.length ? `<details class="sg-past" data-block="signals-past" data-block-title="Прошлые сводки"><summary class="btn secondary sm">${icon('clock')} Прошлые сводки · ${past.length}</summary>
@@ -306,6 +307,7 @@ export async function render(root, { params }) {
   on(root, 'change', '[data-sg-autodigest]', (e, el) => { db.setSettings({ signalsAutoDigest: el.checked }); });
   on(root, 'change', '[data-sg-weekly]', (e, el) => { db.setSettings({ signalsWeekly: el.checked }); });
   on(root, 'change', '[data-sg-translate]', (e, el) => { db.setSettings({ signalsTranslate: el.checked }); rerender(); if (el.checked) doTranslate(); });
+  on(root, 'change', '[data-sg-translate-web]', (e, el) => { db.setSettings({ signalsTranslateWeb: el.checked }); rerender(); if (el.checked) doTranslate(); });
   on(root, 'click', '[data-action="sg-translate"]', () => doTranslate());
   on(root, 'click', '[data-action="sg-refresh"]', () => doRefresh());
   on(root, 'click', '[data-action="sg-read-all"]', () => {
@@ -374,17 +376,17 @@ export async function render(root, { params }) {
     if (r) { refreshNote = r.added ? `+${r.added} ${plural(r.added, 'новая', 'новые', 'новых')}` : 'новых нет'; if (r.failed) toast(`Не загрузились: ${r.failed} ${plural(r.failed, 'источник', 'источника', 'источников')}`); }
     rerender();
     if (db.settings().signalsAutoTag !== false && untagged().length && aiReady()) doTag();
-    else if (db.settings().signalsTranslate !== false && untranslated().length && aiReady()) doTranslate();
+    else if (untranslated().length && canTranslate()) doTranslate();
   }
   async function doTag() {
     if (isTagging() || !aiReady()) return;
     const r = await tagNew({ onProgress: () => rerender() });
     if (r?.done) toast(`Размечено: ${r.done}${r.errors ? `, с ошибками: ${r.errors}` : ''}`);
     rerender();
-    if (db.settings().signalsTranslate !== false && untranslated().length) doTranslate();
+    if (untranslated().length && canTranslate()) doTranslate();
   }
   async function doTranslate() {
-    if (isTranslating() || !aiReady() || !untranslated().length) return;
+    if (isTranslating() || !canTranslate() || !untranslated().length) return;
     const r = await translateNew({ onProgress: () => rerender() });
     if (r?.done) toast(`Переведено: ${r.done}${r.errors ? `, с ошибками: ${r.errors}` : ''}`);
     rerender();
@@ -423,6 +425,7 @@ export async function render(root, { params }) {
   window.addEventListener('ultimate:signals', onSig);
   probeLocal().then(() => { if (tab === 'sources') rerender(); });
   if (activeSources().length && staleFor() && !isRefreshing()) doRefresh();
+  else if (untranslated().length && canTranslate() && !isTranslating()) setTimeout(doTranslate, 800);   // телефон: перевести то, что пришло без перевода
 
   return () => { window.removeEventListener('ultimate:signals', onSig); clearTimeout(rerenderTm); };
 }

@@ -87,8 +87,21 @@ ${batch.map((it, i) => `${i + 1}. TITLE: ${cut(it.title, 200)}\n   SUMMARY: ${it
 
 Верни СТРОГО JSON без пояснений: {"items":[{"n":1,"title":"…","summary":"…"}, …]} — по одному объекту на каждую запись; если анонса не было, summary оставь пустой строкой.`;
 }
+// Без модели (на телефоне) переводим через Google Переводчик: по одному запросу на заголовок и анонс, без ключа.
+const GT = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ru&dt=t&q=';
+const stripTail = (t) => String(t || '').replace(/\s*The post .{0,200}? appeared first on .{0,120}?(\.|$)/i, '').replace(/\s*Read more.*$/i, '').trim();
+async function gtranslate(text, signal) {
+  const t = stripTail(text); if (!t) return '';
+  const r = await fetch(GT + encodeURIComponent(t.slice(0, 1500)), { signal, cache: 'no-store' });
+  if (!r.ok) throw new Error(`переводчик ответил ${r.status}`);
+  const j = await r.json();
+  return (j?.[0] || []).map(x => x?.[0] || '').join('').trim();
+}
+export const canTranslate = () => db.settings().signalsTranslate !== false && (aiReady() || db.settings().signalsTranslateWeb !== false);
+export const translateMode = () => aiReady() ? 'model' : db.settings().signalsTranslateWeb !== false ? 'web' : null;
 export async function translateNew({ onProgress, signal, limit = 80 } = {}) {
-  if (trBusy || !aiReady()) return null;
+  if (trBusy || !canTranslate()) return null;
+  if (!aiReady()) return translateWeb({ onProgress, signal, limit });
   const todo = untranslated().sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, limit);
   if (!todo.length) return { done: 0 };
   trBusy = true; trProgress = { done: 0, total: todo.length };
@@ -115,6 +128,47 @@ export async function translateNew({ onProgress, signal, limit = 80 } = {}) {
     }
   } finally { trBusy = false; trProgress = null; window.dispatchEvent(new Event('ultimate:signals')); }
   return { done, errors };
+}
+
+async function translateWeb({ onProgress, signal, limit = 60 } = {}) {
+  const todo = untranslated().sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, limit);
+  if (!todo.length) return { done: 0 };
+  trBusy = true; trProgress = { done: 0, total: todo.length };
+  window.dispatchEvent(new Event('ultimate:signals'));
+  let done = 0, errors = 0;
+  try {
+    for (const it of todo) {
+      if (signal?.aborted) break;
+      try {
+        const title = await gtranslate(it.title, signal);
+        const summary = it.summary && it.summary !== it.title ? await gtranslate(it.summary, signal) : '';
+        if (!title) throw new Error('пустой перевод');
+        db.update('signalItems', it.id, { translated: true, titleRu: cut(title, 220), summaryRu: summary && summary !== title ? cut(summary, 520) : '', translatedBy: 'web' });
+      } catch (e) { if (e.name === 'AbortError') break; errors++; console.warn('web translate failed', e); if (errors > 4) break; }
+      done++; if (done % 3 === 0) { trProgress = { done, total: todo.length }; onProgress?.(trProgress); window.dispatchEvent(new Event('ultimate:signals')); }
+    }
+  } finally { trBusy = false; trProgress = null; window.dispatchEvent(new Event('ultimate:signals')); }
+  return { done, errors };
+}
+
+// ---------- фоновая работа на устройстве с моделью ----------
+// Пока приложение открыто на Mac: новые записи (в том числе пришедшие синхронизацией с телефона) размечаются и
+// переводятся сами, а раз в полчаса обновляется лента. На телефоне без модели — только перевод через Google.
+let watchStarted = false;
+export function startSignalsWatch() {
+  if (watchStarted) return; watchStarted = true;
+  let tm = null;
+  const tick = async () => {
+    const s = db.settings();
+    if (!activeSources().length) return;
+    try {
+      if (aiReady() && s.signalsAutoTag !== false && untagged().length && !busy) await tagNew({ limit: 60 });
+      if (canTranslate() && untranslated().length && !trBusy) await translateNew({ limit: 60 });
+    } catch (e) { console.warn('signals watch', e); }
+  };
+  db.subscribe((col) => { if (col === 'signalItems' || col === '*') { clearTimeout(tm); tm = setTimeout(tick, 15000); } });
+  setInterval(async () => { if (activeSources().length && staleFor(30 * 60 * 1000) && !isRefreshing() && (aiReady() || canTranslate())) { try { await refreshAll(); } catch {} } await tick(); }, 30 * 60 * 1000);
+  setTimeout(tick, 12000);
 }
 
 // ---------- пересказ статьи ----------

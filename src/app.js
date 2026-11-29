@@ -291,7 +291,7 @@ paintSkeleton();
   initSync();
   import('./whoop.js').then(m => m.autoSync()).catch(() => {});
   if (moduleState('chats') !== 'off') import('./tg.js').then(m => m.autoLoad()).catch(() => {});
-  if (moduleState('signals') !== 'off' && db.all('signalSources').length) import('./signals-ai.js').then(m => m.scheduleMorningRun()).catch(() => {});
+  if (moduleState('signals') !== 'off' && db.all('signalSources').length) import('./signals-ai.js').then(m => { m.scheduleMorningRun(); m.startSignalsWatch(); }).catch(() => {});
   initAiPanel();
   let storageWarned = false;
   window.addEventListener('ultimate:storage', () => { if (storageWarned) return; storageWarned = true; toast('Браузер не даёт сохранить данные в базу — сделайте экспорт в Настройках', 6000); });
