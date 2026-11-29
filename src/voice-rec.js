@@ -13,6 +13,12 @@ const CHUNK_SEC = 8;
 const POLL_MS = 3000;
 const SILENT_MS = 20000;
 const LAST_KEY = 'ultimate_voice_last';
+const LOG_KEY = 'ultimate_voice_log';     // журнал записей этого устройства: [{ sessionId, startedAt, stoppedAt, seconds }]
+export function sessionLog() { try { return JSON.parse(localStorage.getItem(LOG_KEY) || '[]') || []; } catch { return []; } }
+function logUpsert(patch) { try { const all = sessionLog(); const i = all.findIndex(x => x.sessionId === patch.sessionId); if (i >= 0) all[i] = { ...all[i], ...patch }; else all.unshift(patch); localStorage.setItem(LOG_KEY, JSON.stringify(all.slice(0, 60))); } catch {} }
+export function logRemove(sessionId) { try { localStorage.setItem(LOG_KEY, JSON.stringify(sessionLog().filter(x => x.sessionId !== sessionId))); } catch {} }
+// Статус любой прошлой сессии (для истории): { status, transcript, items, summary, noteId } или null
+export async function sessionStatus(sessionId) { const rows = await supa(`voice_sessions?id=eq.${encodeURIComponent(sessionId)}&select=blob,updated_at`); return rows?.[0]?.blob ? decryptJSON(rows[0].blob) : null; }
 
 let st = fresh();
 function fresh() { return { active: false, stopping: false, sessionId: null, seq: 0, startedAt: null, seconds: 0, sent: 0, queued: 0, error: '', status: null, statusAt: null, workerSilent: false, itemsSeen: 0, done: false, mime: '' }; }
@@ -35,6 +41,7 @@ export async function start() {
   stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   st = { ...fresh(), active: true, sessionId: uid(), startedAt: new Date().toISOString(), mime: pickMime() };
   try { localStorage.setItem(LAST_KEY, JSON.stringify({ sessionId: st.sessionId, startedAt: st.startedAt })); } catch {}
+  logUpsert({ sessionId: st.sessionId, startedAt: st.startedAt, stoppedAt: null, seconds: 0 });
   try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
   document.addEventListener('visibilitychange', onVisible);
   startSegment();
@@ -86,6 +93,7 @@ async function flush() {
 export async function stop() {
   if (!st.active) return;
   st.stopping = true; st.active = false; emit();
+  logUpsert({ sessionId: st.sessionId, stoppedAt: new Date().toISOString(), seconds: st.seconds });
   clearTimeout(segTimer); clearInterval(tickTimer);
   document.removeEventListener('visibilitychange', onVisible);
   try { if (rec && rec.state !== 'inactive') rec.stop(); } catch {}
