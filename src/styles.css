@@ -733,6 +733,17 @@ details.acc > summary::-webkit-details-marker { display: none; }
 .cap-head .icon-btn { margin-left: auto; }
 .cap-input { width: 100%; resize: none; font-size: 16px; line-height: 1.45; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--fg); font-family: inherit; min-height: 64px; }
 .cap-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.cap-row { display: flex; gap: 8px; align-items: stretch; }
+.cap-row .cap-input { flex: 1; min-width: 0; }
+.cap-mic { width: 52px; flex-shrink: 0; border-radius: 12px; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--fg); cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.cap-mic:hover { border-color: var(--accent); }
+.cap-mic-ico { width: 18px; height: 18px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); transition: transform .2s; }
+.cap-mic.rec { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, var(--surface-2)); }
+.cap-mic.rec .cap-mic-ico { background: var(--bad); animation: cap-pulse 1s ease-in-out infinite; }
+@keyframes cap-pulse { 0%, 100% { transform: scale(1); box-shadow: 0 0 0 4px color-mix(in srgb, var(--bad) 25%, transparent); } 50% { transform: scale(1.25); box-shadow: 0 0 0 10px color-mix(in srgb, var(--bad) 10%, transparent); } }
+.cap-result[hidden], .cap-voice[hidden] { display: none; }
+.cap-result { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--good) 45%, var(--line)); background: color-mix(in srgb, var(--good) 8%, transparent); }
+.cap-result-main .small { margin-top: 2px; }
 .cap-types { display: flex; gap: 6px; flex-wrap: wrap; }
 .cap-types .chip { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; }
 .cap-types .chip svg { width: 14px; height: 14px; }

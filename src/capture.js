@@ -71,6 +71,54 @@ function guessActivity(text) {
 }
 const firstNumber = (text) => { const m = text.match(/(\d+(?:[.,]\d+)?)/); return m ? Number(m[1].replace(',', '.')) : null; };
 
+// ---------- разбор надиктованной (или набранной) фразы ----------
+// «Напомни мне рассказать Сергею про новый мод» → задача на сегодня «Рассказать Сергею про новый мод», человек Сергей.
+// Понимает вводные слова (напомни, запиши, идея, встреча…), даты словами (завтра, в пятницу, через 3 дня, в 15 часов),
+// важность («важно», «срочно»), людей и проекты по именам из базы.
+const NUM_WORDS = { один: 1, одну: 1, два: 2, две: 2, три: 3, четыре: 4, пять: 5, шесть: 6, семь: 7, восемь: 8, девять: 9, десять: 10, одиннадцать: 11, двенадцать: 12 };
+const stem = (name) => { const w = String(name || '').trim().split(/\s+/)[0].toLowerCase().replace(/ё/g, 'е'); return w.length >= 4 ? w.slice(0, w.length >= 6 ? w.length - 2 : w.length - 1) : w; };
+const cap = (s) => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+export function parseSpoken(raw, base = today()) {
+  let t = String(raw || '').replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, '');
+  const low = () => t.toLowerCase().replace(/ё/g, 'е');
+  let type = null, noteType = 'note', intent = false;
+  const intents = [
+    [/^(?:пожалуйста,?\s*)?(?:напомни(?:те)?(?:\s+мне)?|напоминание|не\s+забыть|надо\s+не\s+забыть|нужно\s+не\s+забыть|задача|добавь\s+задачу|запиши\s+задачу|поставь\s+задачу|сделать|надо|нужно)\s*[:,]?\s*/i, 'task'],
+    [/^(?:идея|идею)\s*[:,]?\s*/i, 'idea'],
+    [/^(?:запиши\s+мысль|мысль|инсайт)\s*[:,]?\s*/i, 'insight'],
+    [/^(?:запиши|запомни|заметка|заметку|запиши\s+заметку|на\s+заметку)\s*[:,]?\s*/i, 'note'],
+    [/^(?:добавь\s+встречу|поставь\s+встречу|событие)\s*[:,]?\s*/i, 'event'],
+    [/^(?:встреча|созвон|звонок|планёрка|планерка)(?=\s|$)/i, 'event', true],   // слово остаётся в названии
+  ];
+  for (const [re, ty, keep] of intents) { if (re.test(t)) { if (!keep) t = t.replace(re, ''); intent = true; if (ty === 'idea' || ty === 'insight') { type = 'note'; noteType = ty; } else type = ty; break; } }
+  t = t.replace(/^(?:что\s+)?(?:мне\s+)?(?:надо|нужно)\s+/i, '');
+  // важность
+  let priority = 2;
+  if (/(^|\s)(важно|срочно|важная|срочная|обязательно)(?=[\s,:]|$)/i.test(t)) { priority = 1; t = t.replace(/(^|\s)(важно|срочно|важная|срочная|обязательно)[\s,:]*/gi, ' ').trim(); }
+  // даты словами
+  let date = null, time = '';
+  const rep = (re, fn) => { const m = low().match(re); if (m) { const r = fn(m); if (r !== undefined) date = r; t = t.replace(new RegExp(m[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), ' '); } };
+  rep(/(?:^|\s)через\s+(\d+|[а-я]+)\s+(день|дня|дней)(?=\s|$)/, (m) => addDays(base, Number(m[1]) || NUM_WORDS[m[1]] || 1));
+  if (!date) rep(/(?:^|\s)через\s+(?:(\d+|[а-я]+)\s+)?(неделю|недели|недель)(?=\s|$)/, (m) => addDays(base, 7 * (Number(m[1]) || NUM_WORDS[m[1]] || 1)));
+  if (!date) rep(/(?:^|\s)на\s+следующей\s+неделе(?=\s|$)/, () => { const d = new Date(base + 'T00:00'); const diff = (8 - d.getDay()) % 7 || 7; return addDays(base, diff); });
+  if (!date) rep(/(?:^|\s)на\s+выходных(?=\s|$)/, () => { const d = new Date(base + 'T00:00'); const diff = (6 - d.getDay() + 7) % 7 || 7; return addDays(base, diff); });
+  if (!date) rep(/(?:^|\s)(?:в\s+)?(?:этот\s+|эту\s+|следующ(?:ий|ую|ее)\s+)?(понедельник|вторник|среду|среда|четверг|пятницу|пятница|субботу|суббота|воскресенье)(?=\s|$)/, (m) => { const want = WD[m[1]]; const cur = (new Date(base + 'T00:00').getDay() + 6) % 7; let diff = (want - cur + 7) % 7; if (diff === 0) diff = 7; return addDays(base, diff); });
+  const pd = parseDate(t, base); t = pd.text; if (pd.date) date = pd.date;
+  // время словами: «в 15 часов», «в 3 часа дня», «в 10:30», «в половине третьего» не разбираем
+  const tm = low().match(/(?:^|\s)в\s+(\d{1,2}|[а-я]+)\s*(?:час(?:а|ов)?)?\s*(утра|дня|вечера|ночи)?(?=\s|$)/);
+  if (tm && (/час/.test(tm[0]) || tm[2])) { let h = Number(tm[1]) || NUM_WORDS[tm[1]]; if (h != null && h >= 0 && h <= 23) { if (tm[2] === 'вечера' && h < 12) h += 12; if (tm[2] === 'дня' && h < 11) h += 12; if (tm[2] === 'ночи' && h === 12) h = 0; time = `${String(h).padStart(2, '0')}:00`; t = t.replace(new RegExp(tm[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), ' '); } }
+  if (!time) { const pt = parseTime(t); t = pt.text; time = pt.time; }
+  t = t.replace(/\s+(утром|днем|днём|вечером)(?=\s|$)/i, '').replace(/\s{2,}/g, ' ').replace(/^[,:\-\s]+|[,\s]+$/g, '').trim();
+  // люди и проекты по именам из базы: «Сергею», «с Сергеем», «Сергея»
+  const words = low().split(/[\s,]+/);
+  let personId = null, projectId = null;
+  for (const p of db.all('people')) { const st = stem(p.name); if (st.length >= 3 && words.some(w => w.startsWith(st) && w.length <= st.length + 3)) { personId = p.id; break; } }
+  for (const pr of db.all('projects').filter(x => x.status !== 'done')) { const st = stem(pr.name); if (st.length >= 4 && words.some(w => w.startsWith(st) && w.length <= st.length + 3)) { projectId = pr.id; break; } }
+  if (!type) type = time ? 'event' : guessType(t || raw);
+  if (type === 'task' && intent && !date && !time) date = base;      // «напомни…» без даты — на сегодня; просто текст — в инбокс
+  return { type, noteType, title: cap(t), date, time, priority, personId, projectId, intent };
+}
+
 // ---------- контекст раздела ----------
 function contextOf({ pageId, params }) {
   const ctx = { personId: null, projectId: null, date: null, type: null, source: 'manual', noteType: 'note' };
@@ -99,7 +147,12 @@ export function openCapture({ pageId = 'today', params = {}, type = null, text =
   const wrap = el(`<div class="cap-backdrop" role="dialog" aria-modal="true" aria-label="Записать">
     <div class="cap">
       <div class="cap-head"><b>Записать</b>${person || project ? `<span class="tag">${esc(person ? person.name : project.name)}</span>` : ''}<button type="button" class="icon-btn sm" data-close aria-label="Закрыть">${icon('x')}</button></div>
-      <textarea class="cap-input" rows="2" placeholder="Что записать? Например: «Отчёт CEO завтра», «Созвон 15:30», «Кофе 350 ₽», «Выпила 500 мл»" aria-label="Текст записи"></textarea>
+      <div class="cap-row">
+        <textarea class="cap-input" rows="2" placeholder="Что записать? Например: «Напомни рассказать Сергею про новый мод», «Созвон 15:30», «Кофе 350 ₽»" aria-label="Текст записи"></textarea>
+        <button type="button" class="cap-mic" data-mic aria-label="Надиктовать" title="Надиктовать: скажите, что записать"><span class="cap-mic-ico"></span></button>
+      </div>
+      <div class="cap-voice tiny muted" data-voice hidden></div>
+      <div class="cap-result" data-result hidden></div>
       <div class="cap-types" role="radiogroup" aria-label="Тип записи"></div>
       <div class="cap-details" hidden></div>
       <div class="cap-foot">
@@ -111,7 +164,7 @@ export function openCapture({ pageId = 'today', params = {}, type = null, text =
   const input = wrap.querySelector('.cap-input'), typesEl = wrap.querySelector('.cap-types'), detEl = wrap.querySelector('.cap-details'), hint = wrap.querySelector('.cap-hint');
   input.value = text;
 
-  const effType = () => curType || guessType(input.value);
+  const effType = () => curType || parseSpoken(input.value).type;
   const drawTypes = () => {
     const t = effType();
     typesEl.innerHTML = TYPES.map(([v, l, ic]) => `<button type="button" role="radio" aria-checked="${v === t}" class="chip ${v === t ? 'active' : ''}" data-type="${v}">${icon(ic)} ${l}</button>`).join('');
@@ -120,8 +173,9 @@ export function openCapture({ pageId = 'today', params = {}, type = null, text =
   const drawHint = () => {
     const t = effType(); const v = input.value.trim();
     if (!v) { hint.textContent = curType ? '' : 'тип подбирается по тексту'; return; }
-    if (t === 'task') { const { date } = parseDate(v); const money = null; hint.textContent = [date ? fmtDate(date) : (ctx.date ? fmtDate(ctx.date) : 'сегодня'), person ? person.name : '', project ? project.name : ''].filter(Boolean).join(' · '); }
-    else if (t === 'event') { const { date } = parseDate(v); const { time } = parseTime(v); hint.textContent = `${date ? fmtDate(date) : 'сегодня'}${time ? ' · ' + time : ' · без времени'}`; }
+    const sp = parseSpoken(v);
+    if (t === 'task') { const who = person || (sp.personId ? db.get('people', sp.personId) : null); const proj = project || (sp.projectId ? db.get('projects', sp.projectId) : null); hint.textContent = [sp.date ? fmtDate(sp.date) : (ctx.date ? fmtDate(ctx.date) : 'инбокс'), sp.time, sp.priority === 1 ? 'важная' : '', who ? who.name : '', proj ? proj.name : ''].filter(Boolean).join(' · '); }
+    else if (t === 'event') { hint.textContent = `${sp.date ? fmtDate(sp.date) : 'сегодня'}${sp.time ? ' · ' + sp.time : ' · без времени'}`; }
     else if (t === 'money') { const m = parseMoney(v); hint.textContent = m ? `${m.income ? 'доход' : 'расход'} ${m.amount} ${db.settings().currency || '₽'}` : 'укажите сумму'; }
     else if (t === 'activity') { const a = guessActivity(v); const n = firstNumber(v); hint.textContent = { water: `вода ${n || 250} мл`, steps: `шаги ${n || 0}`, sleep: `сон ${n || 8} ч`, study: `занятие ${n || 30} мин`, workout: `тренировка ${n || 45} мин` }[a]; }
     else hint.textContent = NOTE_TYPES[detEl.querySelector('[name=noteType]')?.value || ctx.noteType] || 'заметка';
@@ -150,47 +204,93 @@ export function openCapture({ pageId = 'today', params = {}, type = null, text =
   const val = (name) => { const e = detEl.querySelector(`[name="${name}"]`); if (!e) return undefined; return e.type === 'checkbox' ? e.checked : e.value; };
   const pick = (name, fallback) => { const v = details ? val(name) : undefined; return v === undefined || v === '' ? fallback : v; };
 
-  const save = () => {
+  // Сохраняет запись. Возвращает { label, undo } или null. keepOpen — не закрывать окно (после диктовки).
+  const save = ({ keepOpen = false } = {}) => {
     const raw = input.value.trim();
     const t = effType();
-    if (!raw && t !== 'activity') { input.focus(); return; }
+    if (!raw && t !== 'activity') { input.focus(); return null; }
+    const sp = parseSpoken(raw);      // вводные слова, даты словами, важность, люди и проекты
+    let result = null;
     if (t === 'task') {
-      let { text: s, date } = parseDate(raw); const pt = parseTime(s); s = pt.text;
-      let priority = 2; if (s.startsWith('!')) { priority = 1; s = s.slice(1).trim(); }
+      let s = sp.title;
+      let priority = sp.priority; if (s.startsWith('!')) { priority = 1; s = s.slice(1).trim(); }
       let timeless = false; if (/\s+бессрочно$/i.test(s)) { timeless = true; s = s.replace(/\s+бессрочно$/i, ''); }
-      const personId = pick('personId', ctx.personId) || null, projectId = pick('projectId', ctx.projectId) || null;
+      const personId = pick('personId', ctx.personId || sp.personId) || null, projectId = pick('projectId', ctx.projectId || sp.projectId) || null;
       const direction = pick('direction', 'mine');
-      const rec = addTask({ title: s, date: pick('timeless', timeless) ? null : (pick('date', date || ctx.date) || null), time: pick('time', pt.time) || '', priority: Number(pick('priority', priority)), personId, projectId, direction, source: personId && ctx.source === 'ceo' ? 'ceo' : personId && direction === 'theirs' ? 'promise' : projectId ? 'project' : personId ? 'promise' : 'manual', timeless: !!pick('timeless', timeless) });
-      if (!rec) return;
-      toast(rec.date ? `Задача на ${fmtDate(rec.date)}` : rec.timeless ? 'Бессрочная задача добавлена' : 'Задача в инбоксе');
+      const rec = addTask({ title: s, date: pick('timeless', timeless) ? null : (pick('date', ctx.date || sp.date) || null), time: pick('time', sp.time) || '', priority: Number(pick('priority', priority)), personId, projectId, direction, source: personId && ctx.source === 'ceo' ? 'ceo' : personId && direction === 'theirs' ? 'promise' : projectId ? 'project' : personId ? 'promise' : 'manual', timeless: !!pick('timeless', timeless) });
+      if (!rec) return null;
+      const who = personId ? db.get('people', personId)?.name : '';
+      result = { label: `${rec.date ? `Задача на ${fmtDate(rec.date).toLowerCase()}` : rec.timeless ? 'Бессрочная задача' : 'Задача в инбоксе'}${rec.time ? ` в ${rec.time}` : ''}${rec.priority === 1 ? ' · важная' : ''}${who ? ` · ${who}` : ''}`, title: rec.title, undo: () => db.remove('tasks', rec.id) };
     } else if (t === 'event') {
-      let { text: s, date } = parseDate(raw); const pt = parseTime(s); s = pt.text;
-      db.add('events', { title: s || 'Событие', date: pick('date', date || ctx.date || today()), time: pick('time', pt.time) || '', endTime: pick('endTime', '') || '', place: pick('place', '') || '', kind: pick('kind', 'meeting'), personId: pick('personId', ctx.personId) || null, repeat: pick('repeat', 'none'), until: '', notes: '' });
-      toast('Событие добавлено');
+      const s = sp.title;
+      const rec = db.add('events', { title: s || 'Событие', date: pick('date', sp.date || ctx.date || today()), time: pick('time', sp.time) || '', endTime: pick('endTime', '') || '', place: pick('place', '') || '', kind: pick('kind', 'meeting'), personId: pick('personId', ctx.personId || sp.personId) || null, repeat: pick('repeat', 'none'), until: '', notes: '' });
+      result = { label: `Событие ${fmtDate(rec.date).toLowerCase()}${rec.time ? ` в ${rec.time}` : ''}`, title: rec.title, undo: () => db.remove('events', rec.id) };
     } else if (t === 'note') {
-      const lines = raw.split('\n'); const title = lines[0].slice(0, 120); const body = lines.length > 1 ? lines.slice(1).join('\n').trim() : (lines[0].length > 120 ? raw : '');
+      const text = sp.title || raw;
+      const lines = text.split('\n'); const title = lines[0].slice(0, 120); const body = lines.length > 1 ? lines.slice(1).join('\n').trim() : (lines[0].length > 120 ? text : '');
       const tags = String(pick('tags', '') || '').split(/[,;]/).map(x => x.trim().replace(/^#/, '').toLowerCase()).filter(Boolean);
-      const noteType = pick('noteType', ctx.noteType);
-      const rec = addNote({ type: noteType, title, body, date: pick('date', today()), tags, personId: pick('personId', ctx.personId) || null, projectId: pick('projectId', ctx.projectId) || null, quote: !!pick('quote', false), ...(noteType === 'idea' ? { status: 'new', impact: 2, effort: 2 } : {}), ...(noteType === 'meeting' ? { meetingKind: 'meeting', next: '' } : {}) });
-      if (!rec) return;
-      toast(`${NOTE_TYPES[noteType] || 'Заметка'} сохранена`);
+      const noteType = pick('noteType', sp.noteType !== 'note' ? sp.noteType : ctx.noteType);
+      const rec = addNote({ type: noteType, title, body, date: pick('date', today()), tags, personId: pick('personId', ctx.personId || sp.personId) || null, projectId: pick('projectId', ctx.projectId || sp.projectId) || null, quote: !!pick('quote', false), ...(noteType === 'idea' ? { status: 'new', impact: 2, effort: 2 } : {}), ...(noteType === 'meeting' ? { meetingKind: 'meeting', next: '' } : {}) });
+      if (!rec) return null;
+      result = { label: `${NOTE_TYPES[noteType] || 'Заметка'} сохранена`, title: rec.title, undo: () => db.remove('notes', rec.id) };
     } else if (t === 'money') {
       const m = parseMoney(raw);
-      const amount = Number(pick('amount', m?.amount)); if (!amount) { toast('Укажите сумму'); details = true; drawDetails(); detEl.querySelector('[name=amount]')?.focus(); return; }
+      const amount = Number(pick('amount', m?.amount)); if (!amount) { toast('Укажите сумму'); details = true; drawDetails(); detEl.querySelector('[name=amount]')?.focus(); return null; }
       const type = pick('mtype', m?.income ? 'income' : 'expense');
-      addTransaction({ type, amount, category: pick('category', '') || (m?.rest || '').split(' ').slice(0, 2).join(' ') || '', note: m?.rest || raw, date: pick('date', today()) });
-      toast(`${type === 'income' ? 'Доход' : 'Расход'} ${amount} ${db.settings().currency || '₽'} записан`);
+      const rec = addTransaction({ type, amount, category: pick('category', '') || (m?.rest || '').split(' ').slice(0, 2).join(' ') || '', note: m?.rest || raw, date: pick('date', today()) });
+      result = { label: `${type === 'income' ? 'Доход' : 'Расход'} ${amount} ${db.settings().currency || '₽'}`, title: m?.rest || raw, undo: rec?.id ? () => db.remove('transactions', rec.id) : null };
     } else if (t === 'activity') {
       const kind = pick('akind', guessActivity(raw)); const n = Number(pick('amount', firstNumber(raw))); const d = pick('date', today());
-      if (kind === 'water') { addWater(n || 250, d); toast(`+${n || 250} мл воды`); }
-      else if (kind === 'steps') { if (!n) { toast('Сколько шагов?'); return; } addSteps(n, d); toast(`+${n} шагов`); }
-      else if (kind === 'sleep') { setSleepHours(d, n || 8); toast(`Сон: ${n || 8} ч`); }
-      else if (kind === 'study') { const a = db.all('learningAreas')[0]; if (!a) { toast('Сначала создайте область обучения'); return; } db.add('studySessions', { areaId: a.id, date: d, minutes: n || 30, notes: raw.replace(/\d+/, '').trim() }); toast(`Занятие ${n || 30} мин записано`); }
-      else { db.add('workouts', { date: d, type: /бег|кардио|вело|плав/i.test(raw) ? 'cardio' : /йога|растяж|мобил/i.test(raw) ? 'mobility' : 'strength', title: raw.replace(/\d+\s*(мин)?/i, '').trim() || 'Тренировка', durationMin: n || 45, rpe: null, exercises: [], notes: '' }); toast('Тренировка записана'); }
+      if (kind === 'water') { addWater(n || 250, d); result = { label: `+${n || 250} мл воды`, title: '' }; }
+      else if (kind === 'steps') { if (!n) { toast('Сколько шагов?'); return null; } addSteps(n, d); result = { label: `+${n} шагов`, title: '' }; }
+      else if (kind === 'sleep') { setSleepHours(d, n || 8); result = { label: `Сон: ${n || 8} ч`, title: '' }; }
+      else if (kind === 'study') { const a = db.all('learningAreas')[0]; if (!a) { toast('Сначала создайте область обучения'); return null; } const rec = db.add('studySessions', { areaId: a.id, date: d, minutes: n || 30, notes: raw.replace(/\d+/, '').trim() }); result = { label: `Занятие ${n || 30} мин`, title: '', undo: () => db.remove('studySessions', rec.id) }; }
+      else { const rec = db.add('workouts', { date: d, type: /бег|кардио|вело|плав/i.test(raw) ? 'cardio' : /йога|растяж|мобил/i.test(raw) ? 'mobility' : 'strength', title: raw.replace(/\d+\s*(мин)?/i, '').trim() || 'Тренировка', durationMin: n || 45, rpe: null, exercises: [], notes: '' }); result = { label: 'Тренировка записана', title: rec.title, undo: () => db.remove('workouts', rec.id) }; }
     }
+    if (!result) return null;
+    if (keepOpen) return result;
+    toast(result.label);
     close();
+    return result;
   };
-  const close = () => { wrap.classList.remove('open'); document.removeEventListener('keydown', onKey); setTimeout(() => { wrap.remove(); open = false; }, 180); };
+  // ---- диктовка: микрофон → текст → разбор → сохранить сразу, с возможностью отменить ----
+  const micBtn = wrap.querySelector('[data-mic]'), voiceEl = wrap.querySelector('[data-voice]'), resEl = wrap.querySelector('[data-result]');
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const vprefs = () => { try { return { auto: true, ...(JSON.parse(localStorage.getItem('ultimate_cap_voice') || 'null') || {}) }; } catch { return { auto: true }; } };
+  let rec = null, lastHeard = '';
+  const showResult = (r, heard) => {
+    resEl.hidden = false;
+    resEl.innerHTML = `<div class="cap-result-main"><b>${esc(r.label)}</b>${r.title ? `<div class="small">${esc(r.title)}</div>` : ''}${heard ? `<div class="tiny faint">услышала: «${esc(heard)}»</div>` : ''}</div>
+      <div class="row wrap" style="gap:6px">${r.undo ? `<button type="button" class="btn sm secondary" data-undo>${icon('x')} Отменить</button><button type="button" class="btn sm secondary" data-fix>${icon('edit')} Изменить</button>` : ''}${SR ? `<button type="button" class="btn sm" data-again>${icon('play')} Ещё</button>` : ''}<button type="button" class="btn sm secondary" data-close>Готово</button></div>`;
+    input.value = ''; curType = type || ctx.type || null; details = false; drawTypes(); drawDetails();
+    resEl.querySelector('[data-undo]')?.addEventListener('click', () => { r.undo?.(); resEl.hidden = true; toast('Отменено'); input.focus(); });
+    resEl.querySelector('[data-fix]')?.addEventListener('click', () => { r.undo?.(); resEl.hidden = true; input.value = heard || r.title; const sp = parseSpoken(input.value); curType = sp.type; details = true; drawTypes(); drawDetails(); const set = (n, v) => { const e = detEl.querySelector(`[name="${n}"]`); if (e && v) e.value = v; }; set('date', sp.date); set('time', sp.time); set('priority', sp.priority); set('personId', sp.personId); set('projectId', sp.projectId); if (sp.noteType !== 'note') set('noteType', sp.noteType); drawHint(); input.focus(); });
+    resEl.querySelector('[data-again]')?.addEventListener('click', () => { resEl.hidden = true; listen(); });
+  };
+  const listen = () => {
+    if (!SR) return;
+    if (rec) { rec.stop(); return; }
+    rec = new SR(); rec.lang = 'ru-RU'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
+    const base = input.value.trim() ? input.value.trim() + ' ' : '';
+    let finalText = '';
+    micBtn.classList.add('rec'); voiceEl.hidden = false; voiceEl.textContent = 'Слушаю… скажите, что записать, например: «напомни завтра позвонить Сергею»'; resEl.hidden = true;
+    rec.onresult = (e) => { let s = ''; for (const r of e.results) s += r[0].transcript; input.value = base + s; if (e.results[e.results.length - 1].isFinal) finalText = base + s; if (!curType) drawTypes(); else drawHint(); };
+    rec.onerror = (e) => { voiceEl.textContent = e.error === 'not-allowed' ? 'Нет доступа к микрофону: разрешите его в настройках браузера' : e.error === 'no-speech' ? 'Ничего не услышала, попробуйте ещё раз' : 'Микрофон недоступен'; };
+    rec.onend = () => {
+      micBtn.classList.remove('rec'); rec = null;
+      const heard = (finalText || input.value).trim();
+      if (!heard) { if (!voiceEl.textContent.includes('услышала')) voiceEl.hidden = true; return; }
+      lastHeard = heard; voiceEl.hidden = true;
+      if (!vprefs().auto) { const sp = parseSpoken(heard); curType = sp.type; drawTypes(); drawHint(); input.focus(); return; }
+      const sp = parseSpoken(heard); curType = sp.type; drawTypes(); drawDetails();
+      const r = save({ keepOpen: true });
+      if (r) showResult(r, heard); else input.focus();
+    };
+    try { rec.start(); } catch { micBtn.classList.remove('rec'); rec = null; voiceEl.textContent = 'Не удалось включить микрофон'; }
+  };
+  if (!SR) { micBtn.hidden = true; if (/iPhone|iPad|Android/i.test(navigator.userAgent)) { voiceEl.hidden = false; voiceEl.textContent = 'Диктовать можно кнопкой микрофона на клавиатуре телефона: скажите фразу и нажмите «Сохранить»'; } }
+  micBtn.addEventListener('click', listen);
+  const close = () => { if (rec) { try { rec.abort(); } catch {} rec = null; } wrap.classList.remove('open'); document.removeEventListener('keydown', onKey); setTimeout(() => { wrap.remove(); open = false; }, 180); };
   const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
   document.addEventListener('keydown', onKey);
   wrap.addEventListener('click', (e) => {
@@ -198,6 +298,7 @@ export function openCapture({ pageId = 'today', params = {}, type = null, text =
     const tb = e.target.closest('[data-type]'); if (tb) { curType = tb.dataset.type; drawTypes(); drawDetails(); return; }
     if (e.target.closest('[data-details]')) { details = !details; drawDetails(); if (details) detEl.querySelector('input,select')?.focus(); return; }
     if (e.target.closest('[data-save]')) save();
+    if (e.target.closest('[data-mic]')) return;
   });
   input.addEventListener('input', () => { if (!curType) drawTypes(); else drawHint(); });
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(); } });
