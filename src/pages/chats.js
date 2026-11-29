@@ -6,6 +6,7 @@ import { esc, icon, toast, on, today, fmtDate, tabs, statLine, pageMenu, plural 
 import { addTask, addNote } from '../model.js';
 import { aiReady, aiProvider, askPlain, aiLabel } from '../ai.js';
 import * as tg from '../tg.js';
+import * as tgai from '../tg-ai.js';
 
 export const title = 'Чаты';
 
@@ -25,6 +26,28 @@ const hm = (iso) => { const d = new Date(iso); return `${String(d.getHours()).pa
 const isoDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) ? s : '';
 const cloudBlocked = () => aiProvider() === 'claude' && !tg.prefs().allowCloud;
 
+// Телефон (или Mac без start.command): переписки нет, но есть итоги разбора из базы — показываем их
+function phoneView() {
+  const s = tg.lastSummary(); const groups = tg.digestGroups();
+  if (!s && !groups.length) return '';
+  const parts = [];
+  parts.push(`<div class="card" data-block="tg-review" data-block-title="Разбор">
+    <div class="section-title"><h2>${icon('zap')} Разбор переписки${s ? ` · ${esc(fmtDate(s.date))}` : ''}</h2><span class="tiny muted">${s ? `разобрано на Mac ${ago(s.at)}` : ''}</span></div>
+    ${s ? renderResult(s.result) : '<div class="small muted">Разбора пока нет: он делается на Mac и приходит сюда синхронизацией.</div>'}
+    <div class="tiny muted" style="margin-top:10px">Сама переписка остаётся на Mac. Здесь — итоги: кто ждёт ответа, договорённости, обещания со сроками, что важного. Обновляется, когда Mac собирает чаты (каждые 45 минут, пока там открыт start.command).</div>
+  </div>`);
+  if (groups.length) parts.push(`<div class="stack">${groups.map(g => { const r = g.result || {}; const arr = (k) => Array.isArray(r[k]) ? r[k] : []; return `<div class="card">
+      <div class="section-title"><h2>${icon('users')} ${esc(g.chatName || 'Группа')}</h2><span class="tiny muted">разобрано ${ago(g.at)}</span></div>
+      <div class="tg-sec">
+        ${arr('decisions').length ? `<h4>Решили</h4><ul class="tg-summary">${arr('decisions').map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+        ${arr('owners').length ? `<h4>Кто что взял</h4>${arr('owners').map(x => `<div class="tg-row"><div class="main"><div><b>${esc(x.who || '')}</b> — ${esc(x.what || '')}</div>${x.due || x.due_date ? `<div class="tiny muted">${dueLabel(x)}</div>` : ''}</div><button type="button" class="btn sm secondary" data-action="tg-task" data-title="${esc(`${x.who || ''}: ${x.what || ''}`)}" data-notes="${esc(`Группа ${g.chatName || ''}`)}" data-date="${esc(isoDay(x.due_date))}" data-direction="theirs">${icon('check')} Задача</button></div>`).join('')}` : ''}
+        ${arr('open').length ? `<h4>Открытые вопросы</h4><ul class="tg-summary">${arr('open').map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+        ${arr('for_me').length ? `<h4>Касается меня</h4>${arr('for_me').map(x => `<div class="tg-row"><div class="main">${esc(x)}</div><button type="button" class="btn sm secondary" data-action="tg-task" data-title="${esc(x)}" data-notes="${esc(`Группа ${g.chatName || ''}`)}">${icon('check')} В задачу</button></div>`).join('')}` : ''}
+        ${arr('summary').length ? `<h4>О чём говорили</h4><ul class="tg-summary">${arr('summary').map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      </div></div>`; }).join('')}</div>`);
+  return parts.join('');
+}
+
 function setupView(st) {
   const steps = [];
   if (!st?.env || !st?.configured) steps.push('Дважды щёлкните <b>tg/login.command</b> в папке lifeos. Он попросит два ключа с сайта my.telegram.org (раздел «API development tools») — их получаете вы сами.');
@@ -38,6 +61,8 @@ function setupView(st) {
     <div class="row wrap" style="gap:8px;margin-top:12px"><button type="button" class="btn" data-action="tg-check">${icon('refresh')} Проверить</button></div>
   </div>`;
 }
+// Карточка подключения на телефоне — свёрнута под итогами
+const setupDetails = (st) => `<details class="sg-adv"><summary class="btn secondary sm">${icon('send')} Подключение Telegram на Mac</summary><div style="margin-top:10px">${setupView(st)}</div></details>`;
 
 // Кнопки приоритета человека: ★ важный / «не важно»
 const prioBtns = (c) => { const pv = tg.priorityOf(c.id); return `<span class="tg-prio"><button type="button" class="icon-btn sm ${pv > 0 ? 'on' : ''}" data-action="tg-prio" data-id="${esc(c.id)}" data-v="1" title="${pv > 0 ? 'Убрать из важных' : 'Важный человек: выше в списке и на главной'}" aria-label="Важный">${icon('star')}</button><button type="button" class="chip xs ${pv < 0 ? 'active' : ''}" data-action="tg-prio" data-id="${esc(c.id)}" data-v="-1" title="Не важно: не показывать в «ждут ответа» и на главной">не важно</button></span>`; };
@@ -94,7 +119,7 @@ function reviewView() {
   const canRun = aiReady() && (!cloud || pr.allowCloud) && tr.messages > 0;
   return `<div class="card" data-block="tg-review" data-block-title="Разбор">
     <div class="section-title"><h2>${icon('zap')} Разбор переписки ${fresh ? `· ${esc(fmtDate(s.date))}` : ''}</h2><span class="tiny muted">${aiReady() ? esc(aiLabel()) : 'помощник не подключён'}</span></div>
-    ${busy ? '<div class="small muted">Читаю переписку…</div>' : error ? `<div class="small bad" style="margin-bottom:8px">${esc(error)}</div>` : ''}
+    ${busy || tgai.isReviewing() ? '<div class="small muted">Читаю переписку…</div>' : error ? `<div class="small bad" style="margin-bottom:8px">${esc(error)}</div>` : ''}
     ${!busy && fresh ? renderResult(s.result) : ''}
     ${!busy && !fresh ? `<div class="small muted">За ${hoursLabel(pr.hours)}: ${tr.messages} ${plural(tr.messages, 'сообщение', 'сообщения', 'сообщений')} в ${tr.chats} ${plural(tr.chats, 'чате', 'чатах', 'чатах')}.</div>` : ''}
     <div class="row wrap" style="gap:8px;margin-top:12px;align-items:center">
@@ -103,6 +128,8 @@ function reviewView() {
       ${fresh && !busy ? `<button type="button" class="btn sm secondary" data-action="tg-note">${icon('pen')} В заметки</button>` : ''}
     </div>
     ${cloud ? `<label class="row tiny ${pr.allowCloud ? 'muted' : 'warn'}" style="gap:8px;margin-top:10px"><input type="checkbox" data-tg-cloud ${pr.allowCloud ? 'checked' : ''}> Сейчас выбран Claude: переписка уйдёт в облако Anthropic. Разрешаю.</label>` : ''}
+    <label class="row tiny muted" style="gap:8px;margin-top:8px"><input type="checkbox" data-tg-auto ${db.settings().chatsAutoReview !== false ? 'checked' : ''}> Разбирать самой после каждого сбора (пока приложение открыто на Mac)</label>
+    <label class="row tiny muted" style="gap:8px;margin-top:4px"><input type="checkbox" data-tg-syncsum ${db.settings().chatsSyncSummary !== false ? 'checked' : ''}> Показывать итоги разбора на телефоне (в синхронизацию уходит только разбор, не переписка)</label>
   </div>`;
 }
 const hoursLabel = (h) => ({ 12: '12 часов', 24: 'сутки', 48: '2 дня', 168: 'неделю' }[Number(h)] || `${h} ч`);
@@ -193,7 +220,7 @@ export async function render(root, { params, navigate }) {
       ${ready ? `${statLine([waiting.length ? [`ждут ответа <b>${waiting.length}</b>${vipN ? ` (важных ${vipN})` : ''}`, 'warn'] : 'никто не ждёт ответа', `чатов <b>${tg.activeChats().length}</b>`, syncNote ? [syncNote, 'good'] : `собрано ${ago(data?.syncedAt || st?.syncedAt)}`, st?.auto ? [`сбор сам каждые ${st.auto} мин`, 'muted'] : ''])}
         ${tabs([['review', 'Разбор'], ['waiting', 'Ждут ответа', waiting.length || null], ['groups', 'Группы', groupsN || null], ['chats', 'Люди'], ...(tab === 'chat' ? [['chat', tg.chatOf(openChat)?.name?.slice(0, 18) || 'Чат']] : [])], tab, 'data-tg-tab')}
         <div class="tg-body">${tab === 'review' ? reviewView() : tab === 'waiting' ? waitingView() : tab === 'groups' ? groupsView() : tab === 'chat' ? chatView() : chatsView()}</div>`
-        : `<div class="tg-body">${setupView(st)}</div>`}
+        : phoneView() ? `<div class="tg-body">${phoneView()}${setupDetails(st)}</div>` : `<div class="tg-body">${setupView(st)}</div>`}
     </div>`;
   };
   draw();
@@ -228,6 +255,8 @@ export async function render(root, { params, navigate }) {
   });
   on(root, 'change', '[data-tg-hours]', (e, el) => { tg.setPrefs({ hours: Number(el.value) || 24 }); rerender(); });
   on(root, 'change', '[data-tg-cloud]', (e, el) => { tg.setPrefs({ allowCloud: el.checked }); rerender(); });
+  on(root, 'change', '[data-tg-auto]', (e, el) => { db.setSettings({ chatsAutoReview: el.checked }); });
+  on(root, 'change', '[data-tg-syncsum]', (e, el) => { db.setSettings({ chatsSyncSummary: el.checked }); if (el.checked) { const s = tg.lastSummary(); if (s) tg.saveSummary(s); } });
   on(root, 'change', '[data-tg-include]', (e, el) => { const ex = new Set(tg.prefs().exclude); if (el.checked) ex.delete(el.dataset.tgInclude); else ex.add(el.dataset.tgInclude); tg.setPrefs({ exclude: [...ex] }); rerender(); });
 
   async function boot(force) {
@@ -245,30 +274,17 @@ export async function render(root, { params, navigate }) {
   }
   function guardCloud() { if (cloudBlocked()) { toast('Разрешите отправку в Claude (вкладка «Разбор») или переключитесь на локальную модель', 4000); return false; } return true; }
   async function review() {
-    if (busy || !guardCloud()) return;
-    const pr = tg.prefs();
-    const tr = tg.transcript({ hours: pr.hours });
-    if (!tr.messages) { toast('Нет сообщений за выбранный период'); return; }
+    if (busy || tgai.isReviewing() || !guardCloud()) return;
     busy = true; error = ''; tab = 'review'; rerender();
-    try {
-      const raw = await askPlain(tg.analysisPrompt(tr.text, { name: db.settings().name || '' }), { json: true, maxTokens: 2200 });
-      const result = parseJson(raw);
-      if (!result) throw new Error('Модель ответила не по форме. Попробуйте ещё раз.');
-      tg.saveSummary({ date: today(), result, chats: tr.chats, messages: tr.messages });
-    } catch (e) { if (e.name !== 'AbortError') error = String(e.message || e); }
+    try { await tgai.review({ hours: tg.prefs().hours }); }
+    catch (e) { if (e.name !== 'AbortError') { error = String(e.message || e); if (/Нет сообщений/.test(error)) { toast(error); error = ''; } } }
     busy = false; rerender();
   }
   async function reviewGroup(id) {
-    if (groupBusy || !guardCloud()) return;
-    const tr = tg.groupTranscript(id);
-    if (!tr.messages) { toast('В группе нет сообщений'); return; }
+    if (groupBusy || tgai.isReviewing() || !guardCloud()) return;
     groupBusy = id; rerender();
-    try {
-      const raw = await askPlain(tg.groupPrompt(id, tr.text, { name: db.settings().name || '' }), { json: true, maxTokens: 1800 });
-      const result = parseJson(raw);
-      if (!result) throw new Error('Модель ответила не по форме. Попробуйте ещё раз.');
-      tg.saveGroupSummary(id, { result, messages: tr.messages });
-    } catch (e) { if (e.name !== 'AbortError') toast('Не удалось разобрать: ' + (e.message || e), 4000); }
+    try { await tgai.reviewGroup(id); }
+    catch (e) { if (e.name !== 'AbortError') toast('Не удалось разобрать: ' + (e.message || e), 4000); }
     groupBusy = null; rerender();
   }
   async function draft(id) {

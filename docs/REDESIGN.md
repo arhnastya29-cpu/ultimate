@@ -183,3 +183,9 @@
 ## 16. Перевод на телефоне и фоновая разметка (30 ноября 2026)
 
 Пользователь увидела на телефоне английские новости: перевод делала только модель на Mac и только при открытии раздела или утром, а синхронизация приносила записи без `titleRu`. Теперь `translateNew` без модели идёт через `translate.googleapis.com/translate_a/single?client=gtx` (CORS открыт, без ключа; хвост «The post … appeared first on» срезается), `canTranslate()/translateMode()`; страница переводит непереведённое при открытии; `startSignalsWatch()` в `app.js` — подписка на `signalItems` с задержкой 15 с (разметка + перевод) и обновление ленты раз в 30 мин. Настройка `signalsTranslateWeb`. `sw.js` → v37.
+
+## 17. Телефон: итоги чатов, голос везде, свёрнутые источники (1 декабря 2026)
+
+- Чаты на телефоне: `chatDigests` (день `chat_day`, группы `chat_group_<id>`) пишутся из `tg.saveSummary/saveGroupSummary` при `chatsSyncSummary`; `lastSummary()/groupSummaries()` читают localStorage и базу, новее — главнее; `digestGroups()`. `src/tg-ai.js`: `review`, `reviewGroup`, `autoReview` (сбор новее итога и ≥ 2 ч, либо нет разбора за сегодня), `startChatsWatch` (каждые 20 мин: `tg.load()` + `autoReview`), запускается из `app.js` вместо `autoLoad`. `pages/chats.js`: `phoneView()` без моста, карточка подключения в `<details>`; галочки авторазбора и синхронизации итогов. Главная: блок «Чаты» из итогов, когда переписки нет.
+- `src/voice.js`: микрофон у всех `textarea` и `input[data-mic]` (MutationObserver), `data-no-mic` для полей со своим микрофоном. Главная: шкала сна скрыта при WHOOP, показывается значение «из WHOOP».
+- Сигналы: источники за кнопкой «Источники ▾» (`srcOpen`, localStorage). Отладка телефона на Mac: `localStorage.ultimate_no_bridge = '1'` отключает мост в `probeLocal`. `sw.js` → v39.

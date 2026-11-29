@@ -830,3 +830,12 @@ details.acc > summary::-webkit-details-marker { display: none; }
 .page-head .stat-line { margin: 8px 0 0; }
 @media (max-width: 480px) { .tabs { flex-wrap: wrap; } .tabs .tab { padding: 9px 9px; min-height: 40px; font-size: 13px; } }
 .advice-text { white-space: pre-wrap; line-height: 1.55; }
+
+/* Микрофон у полей текста (src/voice.js) */
+.mic-btn { display: block; width: 34px; height: 30px; margin: -36px 6px 6px auto; position: relative; z-index: 2; border: 1px solid var(--line-2); border-radius: 10px; background: var(--surface); cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; }
+.mic-btn:hover { border-color: var(--accent); }
+.mic-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.mic-btn.rec { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, var(--surface)); }
+.mic-btn.rec .mic-dot { background: var(--bad); animation: cap-pulse 1s ease-in-out infinite; }
+input[data-mic] + .mic-btn { margin: -38px 6px 8px auto; height: 30px; }
+.quick-add .mic-btn { position: static; margin: 0; height: auto; width: 40px; align-self: stretch; flex-shrink: 0; }

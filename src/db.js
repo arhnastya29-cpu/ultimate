@@ -31,6 +31,7 @@ export const COLLECTIONS = [
   'journal', 'weeklyReviews',
   'signalSources', 'signalItems', 'signalDigests',
   'whoopDays',
+  'chatDigests',
 ];
 
 export const DEFAULT_SETTINGS = {
@@ -70,6 +71,9 @@ export const DEFAULT_SETTINGS = {
   signalsWeekly: true,      // обзор недели по понедельникам
   signalsTranslate: true,   // переводить новости не на русском (заголовок и анонс)
   signalsTranslateWeb: true, // без модели (телефон) — переводить через Google Переводчик (новости публичные, личные данные не уходят)
+  // --- чаты: итоги разбора (без переписки) в базе, чтобы видеть их на телефоне ---
+  chatsSyncSummary: true,   // хранить результат разбора в базе (синхронизируется); сама переписка остаётся на Mac
+  chatsAutoReview: true,    // на Mac разбирать переписку самой после каждого сбора
   // --- исследования (База знаний → раздел «Исследования») ---
   researchInterests: '',    // что интересно: модель подбирает исследования по этому описанию
   researchDismissed: [],    // id подсказок OpenAlex, отмеченных «не интересно»

@@ -43,6 +43,7 @@ export async function render(root, { params, navigate, page }) {
 | `contacts` | **устаревшая**: перенесена в `notes` (`id: contact_<id>`, `type: 'meeting'`, `personId`, `meetingKind`, `next`) |
 | `kbSections` | разделы базы знаний пользователя: `name, icon (emoji), description, order` |
 | `kbPages` | страницы базы знаний: `sectionId, title, body (простая разметка: #, -, **, \`, [[Название]]), tags: string[], pinned` |
+| `chatDigests` | итоги разбора чатов Telegram без переписки (синхронизируются при `chatsSyncSummary`): `id 'chat_day' \| 'chat_group_<chatId>', kind 'day'\|'group', date, chatId, chatName, result (JSON разбора), chats, messages, at` |
 | — исследования | раздел `kbSections.kind: 'research'`; его страницы `kbPages.kind: 'research'` с полями `source, authors, year, venue, abstract, fullText (≤ 60 000), rating 1\|-1\|null, status, origin manual\|suggested, analyzed, titleOrig`; настройки `researchInterests`, `researchDismissed` (id OpenAlex), `researchInit` |
 | `ideas` | **устаревшая**: перенесена в `notes` (`id: idea_<id>`, `type: 'idea'`, `status, impact, effort, projectId`) |
 | `events` | события календаря: `title, date, time 'HH:MM'?, endTime?, place, kind: 'meeting'\|'work'\|'personal'\|'health'\|'other', repeat: 'none'\|'daily'\|'weekdays'\|'weekly'\|'monthly', until (date)?, notes, personId? (встреча с человеком → «следующая встреча» в Shadow и карточке)`; повторы считаются на лету (`occursOn` в model.js) |

@@ -2,6 +2,7 @@
 // в памяти страницы и на диске Mac (tg/data/messages.json). В базу приложения и в облачную синхронизацию
 // переписка не попадает. Здесь: загрузка, «кто ждёт ответа» без модели, приоритеты людей, «прочитано / не важно»,
 // затишье с важными людьми, тексты для разбора моделью (переписка за день, одна группа, черновик ответа), поиск.
+import { db } from './db.js';
 import { bridgeStatus, probeLocal } from './signals.js';
 import { today } from './ui.js';
 
@@ -21,10 +22,32 @@ export const tgStatus = () => status;
 const DEF = { exclude: [], hours: 24, allowCloud: false, priority: {}, dismissed: {}, quietDays: 7 };
 export function prefs() { try { return { ...DEF, ...(JSON.parse(localStorage.getItem(PREFS_KEY) || 'null') || {}) }; } catch { return { ...DEF }; } }
 export function setPrefs(patch) { try { localStorage.setItem(PREFS_KEY, JSON.stringify({ ...prefs(), ...patch })); } catch {} window.dispatchEvent(new Event('ultimate:tg')); }
-export function lastSummary() { try { return JSON.parse(localStorage.getItem(SUMMARY_KEY) || 'null'); } catch { return null; } }
-export function saveSummary(obj) { try { localStorage.setItem(SUMMARY_KEY, JSON.stringify({ ...obj, at: new Date().toISOString() })); } catch {} }
-export function groupSummaries() { try { return JSON.parse(localStorage.getItem(GROUPS_KEY) || 'null') || {}; } catch { return {}; } }
-export function saveGroupSummary(chatId, obj) { try { const all = groupSummaries(); all[chatId] = { ...obj, at: new Date().toISOString() }; localStorage.setItem(GROUPS_KEY, JSON.stringify(all)); } catch {} }
+// Итоги разбора (JSON без переписки). При chatsSyncSummary — в базе (коллекция chatDigests, синхронизируется на
+// телефон), иначе только в localStorage этого Mac. Читаем из обоих мест, новее — главнее.
+const syncOn = () => db.settings().chatsSyncSummary !== false;
+const newer = (a, b) => !a ? b : !b ? a : String(b.at || '') > String(a.at || '') ? b : a;
+export function lastSummary() {
+  let ls = null; try { ls = JSON.parse(localStorage.getItem(SUMMARY_KEY) || 'null'); } catch {}
+  const d = db.get('chatDigests', 'chat_day');
+  return newer(ls, d ? { date: d.date, result: d.result, chats: d.chats, messages: d.messages, at: d.at, from: 'db' } : null);
+}
+export function saveSummary(obj) {
+  const rec = { ...obj, at: new Date().toISOString() };
+  try { localStorage.setItem(SUMMARY_KEY, JSON.stringify(rec)); } catch {}
+  if (syncOn()) db.upsert('chatDigests', { id: 'chat_day', kind: 'day', date: rec.date, result: rec.result, chats: rec.chats, messages: rec.messages, at: rec.at });
+}
+export function groupSummaries() {
+  let all = {}; try { all = JSON.parse(localStorage.getItem(GROUPS_KEY) || 'null') || {}; } catch {}
+  for (const d of db.where('chatDigests', x => x.kind === 'group')) all[d.chatId] = newer(all[d.chatId], { result: d.result, messages: d.messages, at: d.at, name: d.chatName });
+  return all;
+}
+export function saveGroupSummary(chatId, obj) {
+  const rec = { ...obj, at: new Date().toISOString(), name: cache?.chats?.[chatId]?.name || obj.name || '' };
+  try { const all = JSON.parse(localStorage.getItem(GROUPS_KEY) || 'null') || {}; all[chatId] = rec; localStorage.setItem(GROUPS_KEY, JSON.stringify(all)); } catch {}
+  if (syncOn()) db.upsert('chatDigests', { id: 'chat_group_' + chatId, kind: 'group', chatId, chatName: rec.name, result: rec.result, messages: rec.messages, at: rec.at });
+}
+// На телефоне (без Mac) имена чатов берём из сохранённых итогов
+export const digestGroups = () => db.where('chatDigests', x => x.kind === 'group').sort((a, b) => String(b.at).localeCompare(String(a.at)));
 
 export const priorityOf = (id) => Number(prefs().priority?.[id]) || 0;
 export function setPriority(id, v) { const p = { ...prefs().priority }; if (v) p[id] = v; else delete p[id]; setPrefs({ priority: p }); }

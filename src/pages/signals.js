@@ -27,6 +27,7 @@ let addError = '';
 let refreshNote = '';      // «обновлено: +N»
 let expanded = new Set();  // раскрытые записи, похожие, «ещё N» по дням
 let preset = null;         // { id, done, total, added, failed: [] } — идёт добавление набора
+let srcOpen = (() => { try { return localStorage.getItem('ultimate_sg_srcs') === '1'; } catch { return false; } })();   // раскрыт ли список источников в ленте
 
 const srcName = (id) => sources().find(s => s.id === id)?.name || '?';
 const timeOf = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
@@ -78,8 +79,14 @@ function feedView() {
     `<button class="chip ${filter === 'all' ? 'active' : ''}" data-sg-filter="all">Все <span class="faint">${primary.length}</span></button>`,
     `<button class="chip ${filter === 'useful' ? 'active' : ''}" data-sg-filter="useful">${icon('star')} Полезные${useful ? ` <span class="faint">${useful}</span>` : ''}</button>`,
     `<button class="chip ${filter === 'saved' ? 'active' : ''}" data-sg-filter="saved">${icon('bookmark')} Сохранённые${saved ? ` <span class="faint">${saved}</span>` : ''}</button>`,
-    ...(srcs.length > 1 ? srcs.map(s => `<button class="chip ${srcFilter === s.id ? 'active' : ''}" data-sg-src="${esc(s.id)}">${esc(s.name)}${perSrc[s.id] ? ` <span class="faint">${perSrc[s.id]}</span>` : ''}</button>`) : []),
   ];
+  // Источники — за кнопкой: по умолчанию свёрнуты, чтобы новости были сразу видны; выбранный источник виден всегда
+  const srcChip = (s) => `<button class="chip ${srcFilter === s.id ? 'active' : ''}" data-sg-src="${esc(s.id)}">${esc(s.name)}${perSrc[s.id] ? ` <span class="faint">${perSrc[s.id]}</span>` : ''}</button>`;
+  if (srcs.length > 1) {
+    chips.push(`<button class="chip ${srcOpen ? 'active' : ''}" data-action="sg-srcs" aria-expanded="${srcOpen}">${icon('rss')} Источники <span class="faint">${srcs.length}</span> ${srcOpen ? '▴' : '▾'}</button>`);
+    if (!srcOpen && srcFilter) chips.push(srcChip(srcs.find(s => s.id === srcFilter) || { id: srcFilter, name: '?' }));
+  }
+  const srcChips = srcs.length > 1 && srcOpen ? `<div class="chips nchips sg-src-chips">${srcs.map(srcChip).join('')}</div>` : '';
   // Группируем по дню; внутри дня — важное, «по фокусу» и полезное сверху, остальное под «ещё N новостей»
   const groups = [];
   for (const i of list) { const d = dayOf(i.date || i.fetchedAt); const g = groups[groups.length - 1]; if (g && g.day === d) g.items.push(i); else groups.push({ day: d, items: [i] }); }
@@ -107,6 +114,7 @@ function feedView() {
         ${unread && filter !== 'saved' && filter !== 'useful' ? `<button type="button" class="btn sm secondary" data-action="sg-read-all">${icon('check')} Прочитано всё</button>` : ''}
       </div>
     </div>
+    ${srcChips}
     ${topicTabs.length > 1 ? `<div class="sg-topic-tabs">${tabs(topicTabs, topicFilter, 'data-sg-topic')}</div>` : ''}
     ${terms.length && collapse ? '' : terms.length ? '' : `<div class="tiny muted" style="margin:0 0 10px">Напишите во вкладке «Сводка», что вам важно — такие новости будут подниматься вверх, а остальное сворачиваться под «ещё N».</div>`}
     <div class="sg-feed" data-block="signals-feed" data-block-title="Лента">${body}</div>`;
@@ -298,6 +306,7 @@ export async function render(root, { params }) {
   on(root, 'click', '[data-action="sg-go-digest"]', () => { tab = 'digest'; rerender(); if (!todayDigest() && !digestBusy()) buildDigest(false); });
   on(root, 'click', '[data-sg-filter]', (e, el) => { filter = el.dataset.sgFilter; rerender(); });
   on(root, 'click', '[data-sg-src]', (e, el) => { srcFilter = srcFilter === el.dataset.sgSrc ? '' : el.dataset.sgSrc; rerender(); });
+  on(root, 'click', '[data-action="sg-srcs"]', () => { srcOpen = !srcOpen; try { localStorage.setItem('ultimate_sg_srcs', srcOpen ? '1' : '0'); } catch {} rerender(); });
   on(root, 'click', '[data-sg-topic]', (e, el) => { const t = el.dataset.sgTopic; topicFilter = el.classList.contains('tab') ? t : (topicFilter === t ? '' : t); tab = 'feed'; rerender(); });
   on(root, 'click', '[data-action="sg-dups"]', (e, el) => { const k = 'dups:' + el.dataset.id; if (expanded.has(k)) expanded.delete(k); else expanded.add(k); rerender(); });
   on(root, 'click', '[data-action="sg-more"]', (e, el) => { const k = 'more:' + el.dataset.day; if (expanded.has(k)) expanded.delete(k); else expanded.add(k); rerender(); });

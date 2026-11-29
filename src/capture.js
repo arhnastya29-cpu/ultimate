@@ -148,7 +148,7 @@ export function openCapture({ pageId = 'today', params = {}, type = null, text =
     <div class="cap">
       <div class="cap-head"><b>Записать</b>${person || project ? `<span class="tag">${esc(person ? person.name : project.name)}</span>` : ''}<button type="button" class="icon-btn sm" data-close aria-label="Закрыть">${icon('x')}</button></div>
       <div class="cap-row">
-        <textarea class="cap-input" rows="2" placeholder="Что записать? Например: «Напомни рассказать Сергею про новый мод», «Созвон 15:30», «Кофе 350 ₽»" aria-label="Текст записи"></textarea>
+        <textarea class="cap-input" data-no-mic rows="2" placeholder="Что записать? Например: «Напомни рассказать Сергею про новый мод», «Созвон 15:30», «Кофе 350 ₽»" aria-label="Текст записи"></textarea>
         <button type="button" class="cap-mic" data-mic aria-label="Надиктовать" title="Надиктовать: скажите, что записать"><span class="cap-mic-ico"></span></button>
       </div>
       <div class="cap-voice tiny muted" data-voice hidden></div>

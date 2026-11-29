@@ -82,6 +82,7 @@ async function ping(base) {
 // Сначала мост на том же адресе; если приложение открыто с сайта — пробуем сервер ULTIMATE на этом Mac
 // (браузер может это запретить, тогда остаются публичные прокси).
 export async function probeLocal() {
+  try { if (localStorage.getItem('ultimate_no_bridge') === '1') { localOk = false; localBase = ''; return false; } } catch {}   // отладка: вести себя как телефон
   if (await ping('')) { localOk = true; localBase = ''; }
   else if (!/^(127\.0\.0\.1|localhost)$/.test(location.hostname) && await ping(MAC_SERVER)) { localOk = true; localBase = MAC_SERVER; }
   else { localOk = false; localBase = ''; }

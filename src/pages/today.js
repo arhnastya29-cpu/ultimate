@@ -7,8 +7,8 @@ import { composeBlocks, bindCustomize } from '../blocks.js';
 import { greetingFor, dailyQuote, quoteHtml, cheer, habitCheer } from '../motivation.js';
 import { openCapture } from '../capture.js';
 import { aiReady, askOnce, aiProvider } from '../ai.js';
-import { whoopOn, recoveryClass, recoveryWord } from '../whoop.js';
-import { tgData, waitingForMe, quietContacts, chatLink } from '../tg.js';
+import { whoopOn, recoveryClass, recoveryWord, whoopUsed } from '../whoop.js';
+import { tgData, waitingForMe, quietContacts, chatLink, lastSummary } from '../tg.js';
 import { cleanDigest, titleOf } from '../signals.js';
 import { esc, icon, today, addDays, fmtDate, fmtDateLong, fmtMinutes, fmtNum, fmtMoney, progressBar, checkBtn, on, toast, weekDays, lastNDays, sum, monthKey, plural, daysBetween, clamp, pageMenu, statLine } from '../ui.js';
 import { agendaOn, nextEvent, upcomingDeadlines, overdueItems, isMine, toggleTask, addTask, habitStatus, habitScheduled, setHabitCount, checkinOn, sleepOn, setCheckin, setSleepHours, addWater, projectProgress, goalProgress, moduleOn, ceoPerson, personName, nowHM } from '../model.js';
@@ -103,6 +103,10 @@ export async function render(root, { navigate }) {
   const waitAll = chatsOn ? waitingForMe() : [];
   const waitVip = waitAll.filter(w => w.priority > 0);
   const quiet = chatsOn ? quietContacts() : [];
+  // Телефон: переписки нет, но есть итоги разбора с Mac
+  const chatSum = !chatsOn && moduleOn('chats') ? lastSummary() : null;
+  const sumArr = (k) => Array.isArray(chatSum?.result?.[k]) ? chatSum.result[k] : [];
+  const sumDue = [...sumArr('my_promises'), ...sumArr('requests')].filter(x => /^\d{4}-\d{2}-\d{2}$/.test(String(x.due_date || '')) && x.due_date <= addDays(d, 1));
   const sigSrcName = (id) => sigSources.find(s => s.id === id)?.name || '';
   const ceoOpen = moduleOn('shadow') && ceo ? tasks.filter(x => !x.done && x.personId === ceo.id).sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999')).slice(0, 3) : [];
   const goals = db.all('goals').filter(g => g.status === 'active');
@@ -165,7 +169,7 @@ export async function render(root, { navigate }) {
             ? `<div class="list">${focus.map(t => taskRow(t, { big: true })).join('')}${focusDone.map(t => taskRow(t, { big: true })).join('')}</div>`
             : `<div class="empty-row"><span>Фокус дня пока не выбран</span></div>`}
           <form class="row quick-add" id="quickTask" style="gap:8px;margin-top:10px">
-            <input class="input grow" name="title" placeholder="Добавить задачу… «!» важная, «завтра», «бессрочно»" autocomplete="off" aria-label="Новая задача">
+            <input data-mic class="input grow" name="title" placeholder="Добавить задачу… «!» важная, «завтра», «бессрочно»" autocomplete="off" aria-label="Новая задача">
             <button class="icon-btn primary" type="submit" aria-label="Добавить">${icon('plus')}</button>
           </form>
           ${rest.length ? `<button type="button" class="link" data-toggle-rest style="margin-top:10px">${showRest ? 'Скрыть' : `Ещё ${rest.length} ${plural(rest.length, 'задача', 'задачи', 'задач')} на сегодня`}</button>
@@ -184,12 +188,12 @@ export async function render(root, { navigate }) {
             <button type="button" class="link" data-checkin-toggle>${checkinOpen ? 'свернуть' : checkinFilled ? `подробнее · ${checkinFilled}/4` : 'подробнее'}</button>
           </div>
           ${checkinOpen ? `<div class="qc-grid" style="margin-top:10px">
-            <div><div class="label caps">Сон, часов</div><div class="qc-rate" data-sleep>${[5, 6, 7, 8, 9].map(v => `<button type="button" class="${sleep && Math.round(sleep.hours) === v ? 'active' : ''}" data-v="${v}">${v}</button>`).join('')}${sleep && ![5, 6, 7, 8, 9].includes(Math.round(sleep.hours)) ? `<span class="tiny muted">${fmtNum(sleep.hours, 1)}</span>` : ''}</div></div>
+            ${whoopUsed() ? (sleep?.hours != null ? `<div><div class="label caps">Сон</div><div class="small" style="padding:6px 0">${fmtNum(sleep.hours, 1)} ч <span class="tiny muted">· из WHOOP</span></div></div>` : '') : `<div><div class="label caps">Сон, часов</div><div class="qc-rate" data-sleep>${[5, 6, 7, 8, 9].map(v => `<button type="button" class="${sleep && Math.round(sleep.hours) === v ? 'active' : ''}" data-v="${v}">${v}</button>`).join('')}${sleep && ![5, 6, 7, 8, 9].includes(Math.round(sleep.hours)) ? `<span class="tiny muted">${fmtNum(sleep.hours, 1)}</span>` : ''}</div></div>`}
             <div><div class="label caps">Энергия</div>${rate('energy', checkin?.energy, ['нет сил', 'мало', 'нормально', 'хорошо', 'много'])}</div>
             <div><div class="label caps">Настроение</div>${rate('mood', checkin?.mood, ['плохо', 'так себе', 'ровно', 'хорошо', 'отлично'])}</div>
             <div><div class="label caps">Уверенность</div>${rate('confidence', checkin?.confidence, ['совсем нет', 'шатко', 'нормально', 'уверенно', 'очень'])}</div>
           </div>
-          <input class="input" data-checkin-note placeholder="Заметка о самочувствии (необязательно)" value="${esc(checkin?.notes || '')}" style="margin-top:10px" aria-label="Заметка о самочувствии">` : ''}
+          <input data-mic class="input" data-checkin-note placeholder="Заметка о самочувствии (необязательно)" value="${esc(checkin?.notes || '')}" style="margin-top:10px" aria-label="Заметка о самочувствии">` : ''}
         </div>` },
     { id: 'whoop', title: 'WHOOP', col: 1, html: (() => { const w = whoopOn(d); if (!w || (w.recovery == null && w.sleepHours == null)) return ''; return `<div class="card">
           <div class="section-title"><h2>${icon('activity')} WHOOP</h2><button type="button" class="link" data-go="sleep">подробнее</button></div>
@@ -212,7 +216,13 @@ export async function render(root, { navigate }) {
             : sigTop.length ? `<div class="sg-today-list">${sigTop.map(i => `<div class="sg-today-item"><span class="sg-src">${esc(sigSrcName(i.sourceId))}</span><span class="ellipsis">${esc(titleOf(i))}</span></div>`).join('')}</div>${sigUnread.length > 3 ? `<div class="tiny muted" style="margin-top:6px">и ещё ${sigUnread.length - 3}</div>` : ''}`
             : '<div class="small muted">Новых записей нет</div>'}
         </div>` : '' },
-    { id: 'chats', title: 'Чаты', col: 2, html: chatsOn && (waitAll.length || quiet.length) ? `<div class="card">
+    { id: 'chats', title: 'Чаты', col: 2, html: chatSum && (sumArr('waiting').length || sumDue.length || sumArr('summary').length) ? `<div class="card">
+          <div class="section-title"><h2>${icon('send')} Чаты</h2><button type="button" class="link" data-go="chats">${sumArr('waiting').length ? `ждут ответа ${sumArr('waiting').length}` : 'разбор'}</button></div>
+          ${sumArr('waiting').length ? `<div class="tg-today-list">${sumArr('waiting').slice(0, 4).map(w => `<div class="row between"><span class="ellipsis"><b>${esc(w.who || w.chat || '')}</b> <span class="muted">${esc(String(w.ask || '').slice(0, 70))}</span></span></div>`).join('')}</div>` : ''}
+          ${sumDue.length ? `<div class="tiny warn" style="margin-top:8px">Со сроком до завтра: ${esc(sumDue.slice(0, 3).map(x => x.text).join('; '))}</div>` : ''}
+          ${!sumArr('waiting').length && !sumDue.length ? `<div class="small muted">${esc(sumArr('summary')[0] || '')}</div>` : ''}
+          <div class="tiny faint" style="margin-top:6px">разобрано на Mac ${esc(fmtDate(String(chatSum.at || '').slice(0, 10)))}</div>
+        </div>` : chatsOn && (waitAll.length || quiet.length) ? `<div class="card">
           <div class="section-title"><h2>${icon('send')} Чаты</h2><button type="button" class="link" data-go="chats" data-params='{"tab":"waiting"}'>${waitAll.length ? `ждут ответа ${waitAll.length}` : 'открыть'}</button></div>
           ${waitVip.length ? `<div class="tiny muted" style="margin-bottom:4px">Важные люди ждут ответа</div><div class="tg-today-list">${waitVip.slice(0, 4).map(w => `<div class="row between"><span class="ellipsis"><b>${esc(w.chat.name)}</b> <span class="muted">${esc(w.msg.text.slice(0, 70))}</span></span><span class="tiny warn" style="white-space:nowrap">${w.hours < 24 ? `${Math.round(w.hours)} ч` : `${Math.round(w.hours / 24)} ${dayWord(Math.round(w.hours / 24))}`}</span></div>`).join('')}</div>` : ''}
           ${waitAll.length - waitVip.length ? `<div class="tiny muted" style="margin-top:${waitVip.length ? 8 : 0}px">${waitVip.length ? 'Ещё ждут' : 'Ждут ответа'}: ${esc(waitAll.filter(w => !(w.priority > 0)).slice(0, 4).map(w => w.chat.name).join(', '))}${waitAll.length - waitVip.length > 4 ? ` и ещё ${waitAll.length - waitVip.length - 4}` : ''}</div>` : ''}
@@ -230,7 +240,7 @@ export async function render(root, { navigate }) {
     { id: 'reflect', title: 'Вечерняя рефлексия', col: 2, html: evening ? `<div class="card reflect">
           <div class="section-title"><h2>${icon('moon')} Вечерняя рефлексия</h2><button type="button" class="link" data-go="journal">${journal ? 'открыть дневник' : 'подробнее'}</button></div>
           <form id="reflectForm" class="form">
-            <div class="field"><label for="rf-h">Главное событие дня</label><input id="rf-h" name="highlight" class="input" value="${esc(journal?.highlight || '')}" placeholder="Одной строкой"></div>
+            <div class="field"><label for="rf-h">Главное событие дня</label><input data-mic id="rf-h" name="highlight" class="input" value="${esc(journal?.highlight || '')}" placeholder="Одной строкой"></div>
             <div class="form-row">
               <div class="field"><label for="rf-w">Что получилось</label><textarea id="rf-w" name="wentWell" rows="2">${esc(journal?.wentWell || '')}</textarea></div>
               <div class="field"><label for="rf-i">Что улучшить</label><textarea id="rf-i" name="improve" rows="2">${esc(journal?.improve || '')}</textarea></div>

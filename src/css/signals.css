@@ -92,3 +92,5 @@ details.sg-past > summary::-webkit-details-marker, details.sg-adv > summary::-we
 .sg-today-main li { margin-bottom: 4px; }
 
 .sg-orig { border-left: 2px solid var(--line-2); padding: 4px 10px; line-height: 1.45; overflow-wrap: anywhere; }
+
+.sg-src-chips { margin: -2px 0 10px; }

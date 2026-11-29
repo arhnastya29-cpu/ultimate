@@ -44,7 +44,7 @@ function ensurePanel() {
       <div class="ai-messages"></div>
       <div class="ai-prompts"></div>
       <form class="ai-form">
-        <textarea class="ai-input" rows="1" placeholder="Спросите или скажите, что записать…"></textarea>
+        <textarea class="ai-input" data-no-mic rows="1" placeholder="Спросите или скажите, что записать…"></textarea>
         <button type="button" class="icon-btn ai-mic" aria-label="Голосовой ввод" data-tip="Надиктовать">${icon('play')}</button>
         <button type="submit" class="icon-btn primary ai-send" aria-label="Отправить">${icon('arrowUp')}</button>
       </form>
