@@ -12,6 +12,7 @@ create table if not exists voice_chunks (
   created_at timestamptz default now()
 );
 create index if not exists voice_chunks_session on voice_chunks (session_id, seq);
+create index if not exists voice_chunks_vault_created on voice_chunks (vault_id, created_at);   -- воркер читает очередь по полке в порядке поступления
 alter table voice_chunks enable row level security;
 drop policy if exists voice_chunks_all on voice_chunks;
 create policy voice_chunks_all on voice_chunks for all to anon using (true) with check (true);
