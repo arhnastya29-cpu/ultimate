@@ -90,7 +90,7 @@ ${batch.map((it, i) => `${i + 1}. TITLE: ${cut(it.title, 200)}\n   SUMMARY: ${it
 // Без модели (на телефоне) переводим через Google Переводчик: по одному запросу на заголовок и анонс, без ключа.
 const GT = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ru&dt=t&q=';
 const stripTail = (t) => String(t || '').replace(/\s*The post .{0,200}? appeared first on .{0,120}?(\.|$)/i, '').replace(/\s*Read more.*$/i, '').trim();
-async function gtranslate(text, signal) {
+export async function gtranslate(text, signal) {
   const t = stripTail(text); if (!t) return '';
   const r = await fetch(GT + encodeURIComponent(t.slice(0, 1500)), { signal, cache: 'no-store' });
   if (!r.ok) throw new Error(`переводчик ответил ${r.status}`);
@@ -171,6 +171,33 @@ export function startSignalsWatch() {
   setTimeout(tick, 12000);
 }
 
+// Полный текст статьи для чтения в карточке (не сохраняется в базу; живёт в памяти страницы).
+export async function fullText(item, { signal } = {}) {
+  if (!item?.link) throw new Error('У записи нет ссылки');
+  if (/^https:\/\/t\.me\//.test(item.link)) return item.summary || item.title;
+  const r = await fetchText(item.link, { signal });
+  const text = /html/i.test(r.type) || /<html|<body|<p[\s>]/i.test(r.text.slice(0, 4000)) ? readable(r.text) : r.text;
+  const t = String(text || '').trim();
+  if (t.length < 200) throw new Error('На странице не нашлось текста статьи — откройте её по ссылке');
+  return t.slice(0, 40000);
+}
+// Перевод длинного текста: моделью кусками, если она есть, иначе через Google по абзацам
+export async function translateLong(text, { signal, onPart } = {}) {
+  const paras = String(text).split(/\n+/).map(x => x.trim()).filter(Boolean);
+  const chunks = []; let cur = '';
+  for (const p of paras) { if ((cur + '\n' + p).length > 1400 && cur) { chunks.push(cur); cur = p; } else cur = cur ? cur + '\n' + p : p; }
+  if (cur) chunks.push(cur);
+  const out = [];
+  for (const c of chunks.slice(0, 20)) {
+    if (signal?.aborted) break;
+    const ru = aiReady() && c.length > 400
+      ? String(await askPlain(`Переведи на русский точно и естественно, сохраняя абзацы, названия компаний и цифры. Верни только перевод.\n\n${c}`, { signal, maxTokens: 1500 }) || '').trim()
+      : await gtranslate(c, signal);
+    out.push(ru); onPart?.(out.join('\n\n'));
+  }
+  return out.join('\n\n');
+}
+
 // ---------- пересказ статьи ----------
 // Загружает страницу по ссылке через мост, вытаскивает читаемый текст и просит модель пересказать в трёх строках.
 const briefBusy = new Set();
@@ -178,11 +205,17 @@ export const isBriefing = (id) => briefBusy.has(id);
 export function readable(html) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   for (const sel of ['script', 'style', 'noscript', 'nav', 'header', 'footer', 'aside', 'form', 'iframe', 'svg', '[role=navigation]', '.share', '.comments', '.related']) doc.querySelectorAll(sel).forEach(n => n.remove());
-  const root = doc.querySelector('article') || doc.querySelector('main') || doc.querySelector('[itemprop=articleBody]') || doc.querySelector('.post, .entry-content, .article, .content') || doc.body;
-  const paras = [...(root?.querySelectorAll('p, h1, h2, h3, li') || [])].map(n => (n.textContent || '').replace(/\s+/g, ' ').trim()).filter(t => t.length > 30);
-  let text = paras.join('\n');
-  if (text.length < 300) text = (root?.textContent || '').replace(/\s+/g, ' ').trim();
-  return text;
+  // Кандидаты на «тело статьи»: берём тот, где больше осмысленных абзацев (на лендингах <article> бывает пустым)
+  const roots = [doc.querySelector('[itemprop=articleBody]'), doc.querySelector('article'), doc.querySelector('main'), doc.querySelector('.post, .entry-content, .article, .content, .article-body'), doc.body].filter(Boolean);
+  let best = '';
+  for (const root of roots) {
+    const paras = [...root.querySelectorAll('p, h1, h2, h3, li, blockquote')].map(n => (n.textContent || '').replace(/\s+/g, ' ').trim()).filter(t => t.length > 30);
+    const text = paras.join('\n');
+    if (text.length > best.length) best = text;
+    if (best.length >= 1500) break;
+  }
+  if (best.length < 300) { const all = (doc.body?.textContent || '').replace(/\s+/g, ' ').trim(); if (all.length > best.length) best = all; }
+  return best;
 }
 export async function brief(id, { signal, maxChars = 7000 } = {}) {
   const it = db.get('signalItems', id);

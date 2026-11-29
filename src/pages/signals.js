@@ -10,7 +10,7 @@ import {
   lastRefreshAt, staleFor, digestInput, digests, todayDigest, weekDigest, probeLocal, bridgeStatus, proxyMode, prune,
   topics, DEFAULT_TOPICS, untagged, dupsOf, isPrimary, vote, isTop, focusTerms, matchesFocus, sourceStats, cleanDigest, untranslated, titleOf, summaryOf,
 } from '../signals.js';
-import { tagNew, isTagging, tagProgress, brief, isBriefing, makeDigest, digestBusy, isMorningRun, translateNew, isTranslating, translateProgress, canTranslate, translateMode } from '../signals-ai.js';
+import { tagNew, isTagging, tagProgress, brief, isBriefing, makeDigest, digestBusy, isMorningRun, translateNew, isTranslating, translateProgress, canTranslate, translateMode, fullText, translateLong } from '../signals-ai.js';
 
 export const title = 'Сигналы';
 
@@ -26,6 +26,7 @@ let addBusy = false;       // идёт проверка нового источ�
 let addError = '';
 let refreshNote = '';      // «обновлено: +N»
 let expanded = new Set();  // раскрытые записи, похожие, «ещё N» по дням
+const fulls = new Map();   // id → { text, ru, busy, error, showRu } — полный текст статьи для чтения (только в памяти)
 let preset = null;         // { id, done, total, added, failed: [] } — идёт добавление набора
 let srcOpen = (() => { try { return localStorage.getItem('ultimate_sg_srcs') === '1'; } catch { return false; } })();   // раскрыт ли список источников в ленте
 
@@ -62,7 +63,7 @@ function feedView() {
   if (!all.length) return emptyAction({ text: isRefreshing() ? 'Загружаю ленты…' : 'Записей пока нет. Нажмите «Обновить», чтобы загрузить ленты.', action: isRefreshing() ? '' : 'sg-refresh', label: 'Обновить' });
   const primary = all.filter(isPrimary);
   const terms = focusTerms();
-  let list = filter === 'unread' ? primary.filter(i => !i.read) : filter === 'saved' ? all.filter(i => i.saved) : filter === 'useful' ? all.filter(i => i.vote === 1) : primary;
+  let list = filter === 'unread' ? primary.filter(i => !i.read || expanded.has(i.id)) : filter === 'saved' ? all.filter(i => i.saved) : filter === 'useful' ? all.filter(i => i.vote === 1) : primary;
   if (srcFilter) list = list.filter(i => i.sourceId === srcFilter);
   // Вкладки тем: счётчик — непрочитанные (в режиме «все» — все записи темы)
   const perTopic = {}; let noTopic = 0;
@@ -139,8 +140,10 @@ function itemRow(i, terms = focusTerms()) {
     ${i.brief ? `<div class="sg-brief">${esc(i.brief).split('\n').filter(Boolean).map(l => `<div>${l}</div>`).join('')}</div>` : briefing ? '<div class="sg-brief muted">Читаю статью…</div>' : ''}
     ${summaryOf(i) && summaryOf(i) !== titleOf(i) && !(i.brief && !open) ? `<div class="sg-summary ${open ? '' : 'clamp'}">${esc(summaryOf(i))}</div>` : ''}
     ${open && i.titleRu && titleOf(i) !== i.title ? `<div class="sg-orig tiny muted"><b>Оригинал:</b> ${esc(i.title)}${i.summary && i.summary !== i.title ? ` — ${esc(i.summary)}` : ''}</div>` : ''}
+    ${open && fulls.get(i.id) ? (() => { const f = fulls.get(i.id); const text = f.showRu && f.ru ? f.ru : f.text; return f.busy && !text ? '<div class="sg-full muted">Загружаю статью…</div>' : f.error ? `<div class="sg-full bad small">${esc(f.error)}</div>` : text ? `<div class="sg-full">${f.busy ? '<div class="tiny muted">Перевожу…</div>' : ''}${esc(text).split(/\n+/).map(p => `<p>${p}</p>`).join('')}</div>` : ''; })() : ''}
     <div class="sg-actions">
       ${i.link ? `<a class="btn sm secondary" href="${esc(i.link)}" target="_blank" rel="noopener" data-action="sg-open" data-id="${esc(i.id)}">${icon('link')} Открыть${host ? ` <span class="faint">${esc(host)}</span>` : ''}</a>` : ''}
+      ${i.link && open ? (() => { const f = fulls.get(i.id); const foreign = f?.text && /[A-Za-z]{4,}/.test(f.text) && f.text.replace(/[^А-Яа-яЁё]/g, '').length < f.text.length / 6; return !f?.text ? `<button type="button" class="btn sm secondary" data-action="sg-full" data-id="${esc(i.id)}" ${f?.busy ? 'disabled' : ''}>${icon('list')} ${f?.busy ? 'Загружаю…' : 'Весь текст'}</button>` : foreign ? `<button type="button" class="btn sm secondary" data-action="sg-full-ru" data-id="${esc(i.id)}" ${f.busy ? 'disabled' : ''}>${icon('zap')} ${f.ru ? (f.showRu ? 'Оригинал' : 'По-русски') : f.busy ? 'Перевожу…' : 'Перевести текст'}</button>` : ''; })() : ''}
       ${i.link && aiReady() && !i.brief ? `<button type="button" class="btn sm secondary" data-action="sg-brief" data-id="${esc(i.id)}" ${briefing ? 'disabled' : ''} title="Прочитать статью и пересказать в трёх строках">${icon('zap')} ${briefing ? 'Читаю…' : 'Кратко'}</button>` : ''}
       <button type="button" class="icon-btn sm ${i.saved ? 'on' : ''}" data-action="sg-save" data-id="${esc(i.id)}" aria-label="${i.saved ? 'Убрать из сохранённых' : 'Сохранить'}" title="${i.saved ? 'Убрать из сохранённых' : 'Сохранить'}">${icon('bookmark')}</button>
       <button type="button" class="icon-btn sm" data-action="sg-note" data-id="${esc(i.id)}" aria-label="В заметки" title="В заметки">${icon('pen')}</button>
@@ -328,6 +331,21 @@ export async function render(root, { params }) {
   on(root, 'click', '[data-action="sg-open"]', (e, el) => { const it = db.get('signalItems', el.dataset.id); if (it && !it.read) db.update('signalItems', it.id, { read: true }); setTimeout(rerender, 300); });
   on(root, 'click', '[data-action="sg-read"]', (e, el) => { db.update('signalItems', el.dataset.id, { read: true }); rerender(); });
   on(root, 'click', '[data-action="sg-vote"]', (e, el) => { const v = vote(el.dataset.id, Number(el.dataset.v)); if (v === 1) toast('Полезно — таких новостей будет больше'); else if (v === -1) toast('Не полезно — похожее уйдёт в фон'); rerender(); });
+  on(root, 'click', '[data-action="sg-full"]', async (e, el) => {
+    const id = el.dataset.id; const it = db.get('signalItems', id); if (!it) return;
+    fulls.set(id, { busy: true }); expanded.add(id); rerender();
+    try { const text = await fullText(it); fulls.set(id, { text, busy: false }); }
+    catch (err) { fulls.set(id, { error: String(err.message || err), busy: false }); }
+    rerender();
+  });
+  on(root, 'click', '[data-action="sg-full-ru"]', async (e, el) => {
+    const id = el.dataset.id; const f = fulls.get(id); if (!f?.text) return;
+    if (f.ru) { f.showRu = !f.showRu; rerender(); return; }
+    f.busy = true; rerender();
+    try { f.ru = await translateLong(f.text, { onPart: (part) => { f.ru = part; f.showRu = true; rerenderSoon(); } }); f.showRu = true; }
+    catch (err) { toast('Не удалось перевести: ' + (err.message || err), 4000); }
+    f.busy = false; rerender();
+  });
   on(root, 'click', '[data-action="sg-brief"]', async (e, el) => {
     const id = el.dataset.id; rerenderSoon();
     try { await brief(id); } catch (err) { toast('Не удалось пересказать: ' + (err.message || err), 4000); }

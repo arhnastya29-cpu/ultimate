@@ -94,3 +94,7 @@ details.sg-past > summary::-webkit-details-marker, details.sg-adv > summary::-we
 .sg-orig { border-left: 2px solid var(--line-2); padding: 4px 10px; line-height: 1.45; overflow-wrap: anywhere; }
 
 .sg-src-chips { margin: -2px 0 10px; }
+
+.sg-full { font-size: 14px; line-height: 1.6; color: var(--fg); max-height: 70vh; overflow: auto; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.sg-full p { margin: 0 0 10px; }
+.sg-full p:last-child { margin-bottom: 0; }
