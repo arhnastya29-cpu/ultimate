@@ -19,7 +19,6 @@ export const PAGES = [
   { id: 'shadow',   group: 'Работа',   title: 'Shadow',         short: 'Shadow',   icon: 'briefcase', mod: () => import('./pages/shadow.js') },
   { id: 'chats',    group: 'Работа',   title: 'Чаты',           short: 'Чаты',     icon: 'send',      mod: () => import('./pages/chats.js') },
   { id: 'record',   group: 'Работа',   title: 'Запись',         short: 'Запись',   icon: 'play',      mod: () => import('./pages/record.js') },
-  { id: 'learning', group: 'Знания',   title: 'Обучение',       short: 'Учёба',    icon: 'brain',     mod: () => import('./pages/learning.js') },
   { id: 'notes',    group: 'Знания',   title: 'Заметки',        short: 'Заметки',  icon: 'library',   mod: () => import('./pages/notes.js') },
   { id: 'kb',       group: 'Знания',   title: 'База знаний',    short: 'База',     icon: 'folder',    mod: () => import('./pages/kb.js') },
   { id: 'signals',  group: 'Знания',   title: 'Сигналы',        short: 'Сигналы',  icon: 'rss',       mod: () => import('./pages/signals.js') },
@@ -31,7 +30,7 @@ export const PAGES = [
 ];
 const GROUPS = ['Основное', 'Работа', 'Знания', 'Личное', 'Ресурсы'];
 // Старые адреса продолжают работать.
-const ALIASES = { goals: ['plan', { tab: 'goals' }], calendar: ['plan', { tab: 'week' }], books: ['notes', {}], sleep: ['health', { tab: 'sleep' }], workouts: ['health', { tab: 'workouts' }], nutrition: ['health', { tab: 'nutrition' }] };
+const ALIASES = { learning: ['kb', { tab: 'learning' }], goals: ['plan', { tab: 'goals' }], calendar: ['plan', { tab: 'week' }], books: ['notes', {}], sleep: ['health', { tab: 'sleep' }], workouts: ['health', { tab: 'workouts' }], nutrition: ['health', { tab: 'nutrition' }] };
 const WORK_GROUP = 'Работа';
 
 const sidebar = document.getElementById('sidebar');

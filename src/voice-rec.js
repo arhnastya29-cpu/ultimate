@@ -127,3 +127,68 @@ export function resumeLast() {
   try { const last = JSON.parse(localStorage.getItem(LAST_KEY) || 'null'); if (last?.sessionId && Date.now() - new Date(last.startedAt).getTime() < 6 * 3600 * 1000) { st = { ...fresh(), sessionId: last.sessionId, startedAt: last.startedAt }; startPolling(last.sessionId); } } catch {}
   return st;
 }
+
+// ---------- диктовка в поле через компьютер ----------
+// Когда браузер не умеет распознавать речь (PWA на iPhone), микрофон у поля пишет звук теми же кусками в
+// voice_chunks с session_id "dict_…": воркер для таких сессий возвращает только транскрипт (без задач и заметок).
+let dct = null;   // { sessionId, stream, rec, seq, timer, queue, flushing, poll, stopping, onText, onState, lastText, startedAt }
+export const dictationSupported = () => supported() && !!vaultId();
+export const dictationActive = () => !!dct;
+export async function dictationStart({ onText, onState } = {}) {
+  if (dct) return dct;
+  if (!dictationSupported()) throw new Error(vaultId() ? 'Этот браузер не умеет записывать звук' : 'Для диктовки включите синхронизацию в Настройках');
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  dct = { sessionId: 'dict_' + uid(), stream, rec: null, seq: 0, timer: null, queue: [], flushing: false, poll: null, stopping: false, onText, onState, lastText: '', startedAt: Date.now(), mime: pickMime(), status: null };
+  onState?.('rec');
+  dSegment();
+  dct.poll = setInterval(dPoll, 2500);
+  return dct;
+}
+function dSegment() {
+  const d = dct; if (!d || d.stopping) return;
+  try { d.rec = new MediaRecorder(d.stream, d.mime ? { mimeType: d.mime, audioBitsPerSecond: 32000 } : undefined); } catch { d.rec = new MediaRecorder(d.stream); }
+  const mySeq = d.seq++, t0 = Date.now(), rec = d.rec;
+  rec.ondataavailable = (e) => { if (e.data && e.data.size > 0) dUpload(d, mySeq, e.data, rec.mimeType || d.mime, (Date.now() - t0) / 1000); };
+  rec.onstop = () => { if (dct === d && !d.stopping) dSegment(); };
+  rec.start();
+  d.timer = setTimeout(() => { try { if (rec.state !== 'inactive') rec.stop(); } catch {} }, CHUNK_SEC * 1000);
+}
+async function dUpload(d, mySeq, blob, mime, seconds) {
+  try { const enc = await encryptBytes(new Uint8Array(await blob.arrayBuffer())); d.queue.push({ id: `${d.sessionId}-${mySeq}`, vault_id: vaultId(), session_id: d.sessionId, seq: mySeq, kind: 'audio', mime, seconds: Math.round(seconds * 10) / 10, blob: enc }); dFlush(d); }
+  catch (e) { console.warn('dictation chunk', e); }
+}
+async function dFlush(d) {
+  if (d.flushing) return; d.flushing = true;
+  try { while (d.queue.length) { const body = d.queue[0]; try { await supa('voice_chunks', { method: 'POST', body, prefer: 'return=minimal' }); d.queue.shift(); } catch (e) { if (/409/.test(e.message)) { d.queue.shift(); continue; } d.onState?.('error', e.message || String(e)); await new Promise(r => setTimeout(r, 3000)); if (dct !== d && !d.queue.length) break; } } }
+  finally { d.flushing = false; }
+}
+async function dPoll() {
+  const d = dct; if (!d) return;
+  try {
+    const rows = await supa(`voice_sessions?id=eq.${encodeURIComponent(d.sessionId)}&select=blob,updated_at`);
+    if (rows?.[0]?.blob) {
+      const s = await decryptJSON(rows[0].blob); d.status = s;
+      const text = String(s.transcript || '').trim();
+      if (text && text !== d.lastText) { d.lastText = text; d.onText?.(text, s.status === 'done'); }
+      if (s.status === 'done' && d.stopping) dFinish(d, true);
+    } else if (!d.stopping && Date.now() - d.startedAt > SILENT_MS && !d.status) d.onState?.('silent');
+  } catch (e) { console.warn('dictation status', e); }
+  if (d.stopping && Date.now() - d.stoppedAt > 90000) dFinish(d, false);   // компьютер так и не ответил
+}
+function dFinish(d, ok) {
+  if (dct !== d) return;
+  clearInterval(d.poll); dct = null;
+  d.onState?.(ok ? 'done' : 'timeout');
+}
+export async function dictationStop() {
+  const d = dct; if (!d || d.stopping) return;
+  d.stopping = true; d.stoppedAt = Date.now(); d.onState?.('wait');
+  clearTimeout(d.timer);
+  try { if (d.rec && d.rec.state !== 'inactive') d.rec.stop(); } catch {}
+  await new Promise(r => setTimeout(r, 400));
+  try { d.stream.getTracks().forEach(t => t.stop()); } catch {}
+  d.queue.push({ id: `${d.sessionId}-${d.seq}`, vault_id: vaultId(), session_id: d.sessionId, seq: d.seq++, kind: 'stop' });
+  await dFlush(d);
+  if (d.status?.status === 'done') dFinish(d, true);
+}
+export function dictationCancel() { const d = dct; if (!d) return; clearTimeout(d.timer); clearInterval(d.poll); try { d.rec?.stop(); } catch {} try { d.stream.getTracks().forEach(t => t.stop()); } catch {} dct = null; }

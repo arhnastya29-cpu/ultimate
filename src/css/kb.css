@@ -55,3 +55,7 @@ details.kb-filter > summary svg { width: 14px; height: 14px; }
 .rs-abs > summary { cursor: pointer; }
 .rs-full { white-space: pre-wrap; max-height: 320px; overflow: auto; line-height: 1.5; }
 @media (max-width: 860px) { .rs-grid { grid-template-columns: 1fr; } }
+
+/* Вкладка «Обучение» внутри базы знаний */
+.kb-learn { margin-top: 14px; }
+.kb-learn .page-head { margin-bottom: 10px; }

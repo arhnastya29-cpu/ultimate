@@ -837,5 +837,9 @@ details.acc > summary::-webkit-details-marker { display: none; }
 .mic-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .mic-btn.rec { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, var(--surface)); }
 .mic-btn.rec .mic-dot { background: var(--bad); animation: cap-pulse 1s ease-in-out infinite; }
-input[data-mic] + .mic-btn { margin: -38px 6px 8px auto; height: 30px; }
+input + .mic-btn { margin: -38px 6px 8px auto; height: 30px; }
+.field > input + .mic-btn, .field input + .mic-btn { margin-top: -39px; }
 .quick-add .mic-btn { position: static; margin: 0; height: auto; width: 40px; align-self: stretch; flex-shrink: 0; }
+
+.mic-btn.wait, .cap-mic.wait { border-color: var(--warn); }
+.mic-btn.wait .mic-dot, .cap-mic.wait .cap-mic-ico { background: var(--warn); animation: cap-pulse 2s ease-in-out infinite; }

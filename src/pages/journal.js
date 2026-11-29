@@ -218,7 +218,7 @@ export async function render(root, ctx) {
       case 'go': day = b.dataset.date; full = false; rerender(); window.scrollTo({ top: 0, behavior: 'smooth' }); break;
       case 'more': full = true; rerender(); setTimeout(() => view.querySelector('[name="wentWell"]')?.focus(), 30); break;
       case 'less': full = false; rerender(); break;
-      case 'focus-form': view.querySelector('.jr-mood button')?.focus(); break;
+      case 'focus-form': { const f = view.querySelector('form'); f?.scrollIntoView({ behavior: 'smooth', block: 'start' }); const first = view.querySelector('form textarea, form input:not([type=hidden])'); setTimeout(() => (first || view.querySelector('.jr-mood button'))?.focus(), 350); break; }
       case 'delete-entry':
         if (rec && confirm('Удалить запись за этот день?')) { db.remove('journal', rec.id); toast('Запись удалена'); }
         break;

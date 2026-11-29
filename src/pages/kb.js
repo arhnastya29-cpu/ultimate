@@ -1,7 +1,7 @@
 // База знаний: разделы заводит сам пользователь (iGaming, холдинг, процессы…), внутри — страницы
 // с текстом (простая разметка), тегами, закреплением и ссылками [[Название страницы]].
 import { db } from '../db.js';
-import { esc, icon, modal, field, formRow, toast, on, fmtDate, sortBy, plural, statLine, emptyAction, pageMenu } from '../ui.js';
+import { esc, icon, modal, field, formRow, toast, on, fmtDate, sortBy, plural, statLine, emptyAction, pageMenu, tabs } from '../ui.js';
 import { researchList, researchMeta, bindResearch } from './kb-research.js';
 import { section as researchSection, ensureSection as ensureResearch, isResearchPage } from '../research.js';
 
@@ -14,6 +14,8 @@ let query = '';
 let tagFilter = null;
 let filtersOpen = false;  // телефон: раскрыт ли блок «Фильтр»
 let appliedParams = '';
+let kbTab = 'base';       // base — разделы и страницы; learning — бывший раздел «Обучение» (области, карточки, занятия)
+let learnCleanup = null;  // очистка подстраницы обучения (таймер занятия)
 
 const EMOJIS = ['📚', '🎰', '🏢', '⚙️', '📈', '🧠', '🛠', '💼', '📝', '🌐', '🔐', '🎯'];
 const parseTags = (s) => [...new Set(String(s || '').split(/[,;]/).map(x => x.trim().replace(/^#/, '').toLowerCase()).filter(Boolean))];
@@ -102,13 +104,30 @@ function openPageModal(p, presetSection) {
 // ---------- Страница ----------
 let liveRoot = null;
 window.addEventListener('ultimate:research', () => { if (liveRoot?.isConnected) render(liveRoot, { internal: true }); });
-export async function render(root, { params = {}, internal = false } = {}) {
+export async function render(root, { params = {}, internal = false, navigate = null } = {}) {
   liveRoot = root;
   const key = JSON.stringify(params);
   if (!internal && key !== appliedParams) {
     appliedParams = key;
-    if (params.page && db.get('kbPages', params.page)) { pageId = params.page; sectionId = db.get('kbPages', pageId).sectionId; editing = false; query = ''; }
-    if (params.q != null) query = params.q;
+    if (params.tab === 'learning' || params.tab === 'base') kbTab = params.tab;
+    if (params.page && db.get('kbPages', params.page)) { kbTab = 'base'; pageId = params.page; sectionId = db.get('kbPages', pageId).sectionId; editing = false; query = ''; }
+    if (params.q != null) { kbTab = 'base'; query = params.q; }
+  }
+  const tabsHtml = tabs([['base', 'База', db.all('kbPages').length || null], ['learning', 'Обучение']], kbTab, 'data-kb-tab');
+  const bindTabs = (v) => on(v, 'click', '[data-kb-tab]', (e, el) => { if (el.dataset.kbTab === kbTab) return; kbTab = el.dataset.kbTab; learnCleanup?.(); learnCleanup = null; render(root, { params, navigate, internal: true }); });
+  // Вкладка «Обучение»: страница learning.js живёт внутри базы знаний (её заголовок скрыт, действия остаются)
+  if (kbTab === 'learning') {
+    learnCleanup?.(); learnCleanup = null;
+    root.innerHTML = `<div>
+      <div class="page-head"><div><div class="eyebrow">Знания</div><h1>База знаний</h1></div></div>
+      ${tabsHtml}
+      <div class="hb-sub kb-learn" data-kb-learn></div>
+    </div>`;
+    bindTabs(root.firstElementChild);
+    const mod = await import('./learning.js');
+    const sub = root.querySelector('[data-kb-learn]');
+    if (sub) learnCleanup = await mod.render(sub, { params: { tab: params.lt }, navigate });
+    return () => { learnCleanup?.(); learnCleanup = null; };
   }
   if (!researchSection() && !db.settings().researchInit) { ensureResearch(); db.setSettings({ researchInit: true }); }   // раздел «Исследования» один раз
   const sections = sortBy(db.all('kbSections'), s => s.order ?? 0);
@@ -137,8 +156,9 @@ export async function render(root, { params = {}, internal = false } = {}) {
   const rerender = () => render(root, { internal: true });
 
   if (!sections.length) {
-    root.innerHTML = `<div>${head}${emptyAction({ text: 'Разделы — это полки: iGaming, холдинг, процессы. Внутри — страницы с терминами, выводами и договорённостями.', action: 'new-section', label: 'Создать раздел' })}</div>`;
+    root.innerHTML = `<div>${head}${tabsHtml}${emptyAction({ text: 'Разделы — это полки: iGaming, холдинг, процессы. Внутри — страницы с терминами, выводами и договорённостями.', action: 'new-section', label: 'Создать раздел' })}</div>`;
     const v = root.firstElementChild;
+    bindTabs(v);
     on(v, 'click', '[data-action="new-section"], [data-action="new-page"]', () => openSectionModal(null));
     return;
   }
@@ -201,6 +221,7 @@ export async function render(root, { params = {}, internal = false } = {}) {
 
   root.innerHTML = `<div>
     ${head}
+    ${tabsHtml}
     ${statLine([pages.length ? `<b>${pages.length}</b> ${plural(pages.length, 'страница', 'страницы', 'страниц')}` : '', sections.length > 1 ? `<b>${sections.length}</b> ${plural(sections.length, 'раздел', 'раздела', 'разделов')}` : ''])}
     <div class="kb-search" data-block="search" data-block-title="Поиск">
       <label class="kb-search-box"><span class="muted">${icon('search')}</span><input type="search" data-search placeholder="Поиск по всей базе: название, текст, теги…" value="${esc(query)}" aria-label="Поиск по базе знаний"></label>
@@ -208,6 +229,7 @@ export async function render(root, { params = {}, internal = false } = {}) {
     <div class="kb-layout">${sidebar}<div class="kb-main">${main}</div></div>
   </div>`;
   const view = root.firstElementChild;
+  bindTabs(view);
 
   on(view, 'click', '[data-action="new-section"]', () => openSectionModal(null));
   on(view, 'click', '[data-action="edit-section"]', () => { const s = db.get('kbSections', sectionId); if (s) openSectionModal(s); });

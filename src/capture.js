@@ -256,20 +256,27 @@ export function openCapture({ pageId = 'today', params = {}, type = null, text =
   };
   // ---- диктовка: микрофон → текст → разбор → сохранить сразу, с возможностью отменить ----
   const micBtn = wrap.querySelector('[data-mic]'), voiceEl = wrap.querySelector('[data-voice]'), resEl = wrap.querySelector('[data-result]');
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const SR = (() => { try { if (localStorage.getItem('ultimate_no_sr') === '1') return null; } catch {} return window.SpeechRecognition || window.webkitSpeechRecognition; })();
   const vprefs = () => { try { return { auto: true, ...(JSON.parse(localStorage.getItem('ultimate_cap_voice') || 'null') || {}) }; } catch { return { auto: true }; } };
   let rec = null, lastHeard = '';
   const showResult = (r, heard) => {
     resEl.hidden = false;
     resEl.innerHTML = `<div class="cap-result-main"><b>${esc(r.label)}</b>${r.title ? `<div class="small">${esc(r.title)}</div>` : ''}${heard ? `<div class="tiny faint">услышала: «${esc(heard)}»</div>` : ''}</div>
-      <div class="row wrap" style="gap:6px">${r.undo ? `<button type="button" class="btn sm secondary" data-undo>${icon('x')} Отменить</button><button type="button" class="btn sm secondary" data-fix>${icon('edit')} Изменить</button>` : ''}${SR ? `<button type="button" class="btn sm" data-again>${icon('play')} Ещё</button>` : ''}<button type="button" class="btn sm secondary" data-close>Готово</button></div>`;
+      <div class="row wrap" style="gap:6px">${r.undo ? `<button type="button" class="btn sm secondary" data-undo>${icon('x')} Отменить</button><button type="button" class="btn sm secondary" data-fix>${icon('edit')} Изменить</button>` : ''}<button type="button" class="btn sm" data-again>${icon('play')} Ещё</button><button type="button" class="btn sm secondary" data-close>Готово</button></div>`;
     input.value = ''; curType = type || ctx.type || null; details = false; drawTypes(); drawDetails();
     resEl.querySelector('[data-undo]')?.addEventListener('click', () => { r.undo?.(); resEl.hidden = true; toast('Отменено'); input.focus(); });
     resEl.querySelector('[data-fix]')?.addEventListener('click', () => { r.undo?.(); resEl.hidden = true; input.value = heard || r.title; const sp = parseSpoken(input.value); curType = sp.type; details = true; drawTypes(); drawDetails(); const set = (n, v) => { const e = detEl.querySelector(`[name="${n}"]`); if (e && v) e.value = v; }; set('date', sp.date); set('time', sp.time); set('priority', sp.priority); set('personId', sp.personId); set('projectId', sp.projectId); if (sp.noteType !== 'note') set('noteType', sp.noteType); drawHint(); input.focus(); });
     resEl.querySelector('[data-again]')?.addEventListener('click', () => { resEl.hidden = true; listen(); });
   };
-  const listen = () => {
-    if (!SR) return;
+  const listen = async () => {
+    if (!SR) {   // без распознавания в браузере — через компьютер (src/voice.js → voice-rec.js)
+      const V = await import('./voice.js');
+      resEl.hidden = true; voiceEl.hidden = false; voiceEl.textContent = 'Говорите. Нажмите микрофон ещё раз, чтобы закончить — текст придёт с компьютера';
+      micBtn.classList.add('rec');
+      await V.dictateInto(input, micBtn, { onDone: () => { voiceEl.hidden = true; const heard = input.value.trim(); if (!heard) return; const sp = parseSpoken(heard); curType = sp.type; drawTypes(); drawDetails(); if (vprefs().auto) { const r = save({ keepOpen: true }); if (r) showResult(r, heard); } else input.focus(); } });
+      if (!micBtn.classList.contains('rec') && !micBtn.classList.contains('wait')) voiceEl.hidden = true;
+      return;
+    }
     if (rec) { rec.stop(); return; }
     rec = new SR(); rec.lang = 'ru-RU'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
     const base = input.value.trim() ? input.value.trim() + ' ' : '';
@@ -289,7 +296,7 @@ export function openCapture({ pageId = 'today', params = {}, type = null, text =
     };
     try { rec.start(); } catch { micBtn.classList.remove('rec'); rec = null; voiceEl.textContent = 'Не удалось включить микрофон'; }
   };
-  if (!SR) { micBtn.hidden = true; if (/iPhone|iPad|Android/i.test(navigator.userAgent)) { voiceEl.hidden = false; voiceEl.textContent = 'Диктовать можно кнопкой микрофона на клавиатуре телефона: скажите фразу и нажмите «Сохранить»'; } }
+  if (!SR) { import('./voice-rec.js').then(m => { if (!m.dictationSupported()) { micBtn.hidden = true; if (/iPhone|iPad|Android/i.test(navigator.userAgent)) { voiceEl.hidden = false; voiceEl.textContent = 'Для диктовки включите синхронизацию (звук распознаёт ваш компьютер) или нажмите микрофон на клавиатуре телефона'; } } }); }
   micBtn.addEventListener('click', listen);
   const close = () => { if (rec) { try { rec.abort(); } catch {} rec = null; } wrap.classList.remove('open'); document.removeEventListener('keydown', onKey); setTimeout(() => { wrap.remove(); open = false; }, 180); };
   const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
