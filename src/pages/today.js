@@ -9,7 +9,7 @@ import { openCapture } from '../capture.js';
 import { aiReady, askOnce, aiProvider } from '../ai.js';
 import { whoopOn, recoveryClass, recoveryWord } from '../whoop.js';
 import { tgData, waitingForMe, quietContacts, chatLink } from '../tg.js';
-import { cleanDigest } from '../signals.js';
+import { cleanDigest, titleOf } from '../signals.js';
 import { esc, icon, today, addDays, fmtDate, fmtDateLong, fmtMinutes, fmtNum, fmtMoney, progressBar, checkBtn, on, toast, weekDays, lastNDays, sum, monthKey, plural, daysBetween, clamp, pageMenu, statLine } from '../ui.js';
 import { agendaOn, nextEvent, upcomingDeadlines, overdueItems, isMine, toggleTask, addTask, habitStatus, habitScheduled, setHabitCount, checkinOn, sleepOn, setCheckin, setSleepHours, addWater, projectProgress, goalProgress, moduleOn, ceoPerson, personName, nowHM } from '../model.js';
 
@@ -209,7 +209,7 @@ export async function render(root, { navigate }) {
           <div class="section-title"><h2>${icon('rss')} Сигналы</h2><button type="button" class="link" data-go="signals" data-params='{"tab":"${sigDigest ? 'digest' : 'feed'}"}'>${sigDigest ? 'сводка' : sigUnread.length ? `${sigUnread.length} ${plural(sigUnread.length, 'новая', 'новые', 'новых')}` : 'открыть'}</button></div>
           ${sigDigest && sigMain.length ? `<div class="tiny muted" style="margin-bottom:4px">Главное за день</div><ul class="sg-today-main">${sigMain.map(l => `<li>${esc(l)}</li>`).join('')}</ul>${sigUnread.length ? `<div class="tiny muted" style="margin-top:6px">непрочитано ${sigUnread.length}${sigHot ? ` · важных ${sigHot}` : ''}</div>` : ''}`
             : sigDigest ? `<div class="small" style="white-space:pre-wrap;line-height:1.5">${esc(sigDigest.text.replace(/\*\*/g, '').split('\n').map(l => l.trim().replace(/^[-•*]\s+/, '· ')).filter(Boolean).slice(0, 4).join('\n'))}</div>`
-            : sigTop.length ? `<div class="sg-today-list">${sigTop.map(i => `<div class="sg-today-item"><span class="sg-src">${esc(sigSrcName(i.sourceId))}</span><span class="ellipsis">${esc(i.title)}</span></div>`).join('')}</div>${sigUnread.length > 3 ? `<div class="tiny muted" style="margin-top:6px">и ещё ${sigUnread.length - 3}</div>` : ''}`
+            : sigTop.length ? `<div class="sg-today-list">${sigTop.map(i => `<div class="sg-today-item"><span class="sg-src">${esc(sigSrcName(i.sourceId))}</span><span class="ellipsis">${esc(titleOf(i))}</span></div>`).join('')}</div>${sigUnread.length > 3 ? `<div class="tiny muted" style="margin-top:6px">и ещё ${sigUnread.length - 3}</div>` : ''}`
             : '<div class="small muted">Новых записей нет</div>'}
         </div>` : '' },
     { id: 'chats', title: 'Чаты', col: 2, html: chatsOn && (waitAll.length || quiet.length) ? `<div class="card">

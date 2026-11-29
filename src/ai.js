@@ -190,7 +190,7 @@ export function buildContext(pageId) {
     const srcs = new Map(db.all('signalSources').map(x => [x.id, x.name]));
     const recent = [...db.all('signalItems')].sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 30);
     const dg = db.all('signalDigests').find(x => x.date === t);
-    if (recent.length) L.push(`\n## Сигналы (новости из источников пользователя)\n` + recent.map(i => `- [${cut(srcs.get(i.sourceId) || '?', 30)}] ${cut(i.title, 110)}${i.summary && i.summary !== i.title ? ` — ${cut(i.summary, 160)}` : ''}`).join('\n'));
+    if (recent.length) L.push(`\n## Сигналы (новости из источников пользователя)\n` + recent.map(i => `- [${cut(srcs.get(i.sourceId) || '?', 30)}] ${cut(i.titleRu || i.title, 110)}${(i.summaryRu || i.summary) && (i.summaryRu || i.summary) !== (i.titleRu || i.title) ? ` — ${cut(i.summaryRu || i.summary, 160)}` : ''}`).join('\n'));
     if (dg) L.push('Сводка на сегодня:\n' + cut(dg.text, 1500));
   }
   // Чаты Telegram: только на странице раздела (переписка не должна раздувать контекст в других разделах)

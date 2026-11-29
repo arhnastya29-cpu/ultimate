@@ -55,7 +55,7 @@ export const PRESETS = [
 ];
 // «Что мне важно» (settings.signalsFocus): фразы через запятую. Запись «по фокусу», если фраза встречается в заголовке или тексте.
 export function focusTerms() { return String(db.settings().signalsFocus || '').split(/[,;\n]/).map(x => x.trim().toLowerCase()).filter(x => x.length >= 3); }
-export function matchesFocus(i, terms = focusTerms()) { if (!terms.length) return false; const t = `${i.title || ''} ${i.summary || ''}`.toLowerCase(); return terms.some(x => t.includes(x)); }
+export function matchesFocus(i, terms = focusTerms()) { if (!terms.length) return false; const t = `${i.title || ''} ${i.summary || ''} ${i.titleRu || ''} ${i.summaryRu || ''}`.toLowerCase(); return terms.some(x => t.includes(x)); }
 // Записи, которые стоит показать первыми: важные, по фокусу, отмеченные полезными.
 export const isTop = (i, terms = focusTerms()) => i.importance === 3 || i.vote === 1 || matchesFocus(i, terms);
 const PUBLIC_PROXIES = [
@@ -266,6 +266,12 @@ export const isPrimary = (i) => !i.dupOf;                                  // н
 export const unreadCount = () => items().filter(i => !i.read && isPrimary(i)).length;
 export const untagged = () => items().filter(i => !i.tagged && isPrimary(i));
 export const dupsOf = (id) => items().filter(i => i.dupOf === id);
+// Перевод: записи не на русском получают titleRu/summaryRu (перевод делает модель, см. signals-ai.js translateNew).
+const cyr = (t) => { const s = String(t || ''); const letters = (s.match(/[A-Za-zА-Яа-яЁё]/g) || []).length; const ru = (s.match(/[А-Яа-яЁё]/g) || []).length; return letters ? ru / letters : 1; };
+export const needsTranslation = (i) => !i.translated && cyr(`${i.title} ${i.summary || ''}`) < 0.4;
+export const untranslated = () => db.settings().signalsTranslate === false ? [] : items().filter(i => isPrimary(i) && needsTranslation(i));
+export const titleOf = (i) => (db.settings().signalsTranslate !== false && i.titleRu) || i.title;
+export const summaryOf = (i) => (db.settings().signalsTranslate !== false && i.summaryRu) || i.summary || '';
 // «Полезно» / «не полезно». Неполезное сразу считается прочитанным и уходит из непрочитанного; голоса учитываются
 // при разметке новых записей (модель видит примеры) и в оценке источников.
 export function vote(id, v) {
@@ -384,7 +390,7 @@ export function digestInput({ hours = 24, limit = 45, maxChars = 11000 } = {}) {
   }
   let text = ''; const used = [];
   for (const [n, i] of picked.entries()) {
-    const line = `${n + 1}. [${srcById.get(i.sourceId)?.name || '?'}]${i.topic || matchesFocus(i, terms) ? ` {${[i.topic, i.importance === 3 ? 'важно' : '', matchesFocus(i, terms) ? 'по фокусу' : ''].filter(Boolean).join(', ')}}` : ''} ${i.title}${i.summary && i.summary !== i.title ? ` — ${cut(i.summary, 220)}` : ''}${dupsOf(i.id).length ? ` (ещё ${dupsOf(i.id).length} источн.)` : ''}\n`;
+    const line = `${n + 1}. [${srcById.get(i.sourceId)?.name || '?'}]${i.topic || matchesFocus(i, terms) ? ` {${[i.topic, i.importance === 3 ? 'важно' : '', matchesFocus(i, terms) ? 'по фокусу' : ''].filter(Boolean).join(', ')}}` : ''} ${titleOf(i)}${summaryOf(i) && summaryOf(i) !== titleOf(i) ? ` — ${cut(summaryOf(i), 220)}` : ''}${dupsOf(i.id).length ? ` (ещё ${dupsOf(i.id).length} источн.)` : ''}\n`;
     if (text.length + line.length > maxChars) break;
     text += line; used.push(i);
   }

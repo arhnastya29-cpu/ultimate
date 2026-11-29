@@ -1,7 +1,7 @@
 // Сигналы и модель: разметка новостей (тема, важность, повторы), краткий пересказ статьи, сводки за день и неделю,
 // утренний автозапуск. Работает пачками и с ограничением по размеру, чтобы влезать в контекст локальной модели.
 import { db } from './db.js';
-import { items, sources, activeSources, topics, untagged, applyTags, isPrimary, focusTerms, votedExamples, digestInput, digestPrompt, saveDigest, todayDigest, weekDigest, fetchText, cleanDigest, refreshAll, staleFor, isRefreshing } from './signals.js';
+import { items, sources, activeSources, topics, untagged, applyTags, isPrimary, focusTerms, votedExamples, digestInput, digestPrompt, saveDigest, todayDigest, weekDigest, fetchText, cleanDigest, refreshAll, staleFor, isRefreshing, untranslated } from './signals.js';
 import { askPlain, aiReady, aiProvider } from './ai.js';
 import { today } from './ui.js';
 
@@ -70,6 +70,50 @@ export async function tagNew({ onProgress, signal, limit = 200 } = {}) {
       window.dispatchEvent(new Event('ultimate:signals'));
     }
   } finally { busy = false; progress = null; window.dispatchEvent(new Event('ultimate:signals')); }
+  return { done, errors };
+}
+
+// ---------- перевод ----------
+// Записи не на русском переводятся пачками: заголовок и анонс → titleRu/summaryRu. Оригинал остаётся в title/summary.
+const TR_BATCH = 6;   // маленькие пачки: первые переводы появляются быстрее
+let trBusy = false, trProgress = null;
+export const isTranslating = () => trBusy;
+export const translateProgress = () => trProgress;
+function trPrompt(batch) {
+  return `Переведи на русский заголовки и анонсы новостей. Переводи точно и естественно, как редактор делового издания: названия компаний, регуляторов, продуктов и аббревиатуры (UKGC, AUSTRAC, iGaming) оставляй как есть, суммы и даты сохраняй. Анонс не сокращай и не дополняй; если в анонсе есть служебный хвост вроде «The post … appeared first on …», его не переводи, а убери.
+
+Записи:
+${batch.map((it, i) => `${i + 1}. TITLE: ${cut(it.title, 200)}\n   SUMMARY: ${it.summary && it.summary !== it.title ? cut(it.summary, 420) : ''}`).join('\n')}
+
+Верни СТРОГО JSON без пояснений: {"items":[{"n":1,"title":"…","summary":"…"}, …]} — по одному объекту на каждую запись; если анонса не было, summary оставь пустой строкой.`;
+}
+export async function translateNew({ onProgress, signal, limit = 80 } = {}) {
+  if (trBusy || !aiReady()) return null;
+  const todo = untranslated().sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, limit);
+  if (!todo.length) return { done: 0 };
+  trBusy = true; trProgress = { done: 0, total: todo.length };
+  window.dispatchEvent(new Event('ultimate:signals'));
+  let done = 0, errors = 0;
+  try {
+    for (let i = 0; i < todo.length; i += TR_BATCH) {
+      if (signal?.aborted) break;
+      const batch = todo.slice(i, i + TR_BATCH);
+      try {
+        const raw = await askPlain(trPrompt(batch), { json: true, maxTokens: 2200, signal });
+        const rows = parse(raw) || [];
+        const seen = new Set();
+        for (const r of rows) {
+          const it = batch[Number(r.n) - 1]; if (!it || seen.has(it.id)) continue; seen.add(it.id);
+          const title = String(r.title || '').trim(), summary = String(r.summary || '').trim();
+          if (!title) continue;
+          db.update('signalItems', it.id, { translated: true, titleRu: cut(title, 220), summaryRu: summary && summary !== title ? cut(summary, 520) : '' });
+        }
+        for (const it of batch) if (!seen.has(it.id)) db.update('signalItems', it.id, { translated: true });   // модель пропустила — не пробовать бесконечно
+      } catch (e) { if (e.name === 'AbortError') break; errors++; console.warn('translate batch failed', e); if (errors > 2) break; }
+      done += batch.length; trProgress = { done, total: todo.length }; onProgress?.(trProgress);
+      window.dispatchEvent(new Event('ultimate:signals'));
+    }
+  } finally { trBusy = false; trProgress = null; window.dispatchEvent(new Event('ultimate:signals')); }
   return { done, errors };
 }
 
@@ -153,6 +197,7 @@ export async function morningRun() {
   try {
     if (staleFor() && !isRefreshing()) await refreshAll();
     if (s.signalsAutoTag !== false && untagged().length) await tagNew({ limit: 120 });
+    if (s.signalsTranslate !== false && untranslated().length) await translateNew({ limit: 80 });
     let made = null;
     if (!todayDigest()) made = await makeDigest({ minItems: 3 });
     if (s.signalsWeekly !== false && !weekDigest() && new Date().getDay() === 1) await makeDigest({ weekly: true, minItems: 8 }).catch(e => console.warn('weekly digest', e));

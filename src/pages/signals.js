@@ -8,9 +8,9 @@ import { aiReady, aiProvider, aiLabel } from '../ai.js';
 import {
   KINDS, PRESETS, sources, activeSources, items, unreadCount, resolveSource, addSource, removeSource, refreshAll, refreshSource, isRefreshing,
   lastRefreshAt, staleFor, digestInput, digests, todayDigest, weekDigest, probeLocal, bridgeStatus, proxyMode, prune,
-  topics, DEFAULT_TOPICS, untagged, dupsOf, isPrimary, vote, isTop, focusTerms, matchesFocus, sourceStats, cleanDigest,
+  topics, DEFAULT_TOPICS, untagged, dupsOf, isPrimary, vote, isTop, focusTerms, matchesFocus, sourceStats, cleanDigest, untranslated, titleOf, summaryOf,
 } from '../signals.js';
-import { tagNew, isTagging, tagProgress, brief, isBriefing, makeDigest, digestBusy, isMorningRun } from '../signals-ai.js';
+import { tagNew, isTagging, tagProgress, brief, isBriefing, makeDigest, digestBusy, isMorningRun, translateNew, isTranslating, translateProgress } from '../signals-ai.js';
 
 export const title = 'Сигналы';
 
@@ -72,6 +72,7 @@ function feedView() {
   const unread = primary.filter(i => !i.read).length, saved = all.filter(i => i.saved).length, useful = all.filter(i => i.vote === 1).length;
   const perSrc = {}; for (const i of primary) if (!i.read) perSrc[i.sourceId] = (perSrc[i.sourceId] || 0) + 1;
   const left = untagged().length, tp = tagProgress();
+  const trLeft = untranslated().length, trp = translateProgress();
   const chips = [
     `<button class="chip ${filter === 'unread' ? 'active' : ''}" data-sg-filter="unread">Непрочитанные${unread ? ` <span class="faint">${unread}</span>` : ''}</button>`,
     `<button class="chip ${filter === 'all' ? 'active' : ''}" data-sg-filter="all">Все <span class="faint">${primary.length}</span></button>`,
@@ -97,11 +98,12 @@ function feedView() {
   };
   const body = list.length ? groups.map(dayHtml).join('') : `<div class="card tiny muted" style="text-align:center">${filter === 'unread' ? 'Всё прочитано' : filter === 'useful' ? 'Отмечайте полезные новости кнопкой «полезно» — они соберутся здесь' : 'Здесь пусто'}</div>`;
   return `
-    ${statLine([unread ? `непрочитано <b>${unread}</b>` : 'всё прочитано', `источников <b>${activeSources().length}</b>`, refreshNote ? [refreshNote, 'good'] : `обновлено ${ago(lastRefreshAt())}`, tp ? [`размечаю ${tp.done} из ${tp.total}…`, 'accent'] : left ? [`не размечено <b>${left}</b>`, 'muted'] : ''])}
+    ${statLine([unread ? `непрочитано <b>${unread}</b>` : 'всё прочитано', `источников <b>${activeSources().length}</b>`, refreshNote ? [refreshNote, 'good'] : `обновлено ${ago(lastRefreshAt())}`, tp ? [`размечаю ${tp.done} из ${tp.total}…`, 'accent'] : left ? [`не размечено <b>${left}</b>`, 'muted'] : '', trp ? [`перевожу ${trp.done} из ${trp.total}…`, 'accent'] : trLeft ? [`без перевода <b>${trLeft}</b>`, 'muted'] : ''])}
     <div class="row between wrap" style="gap:8px;margin:12px 0 8px">
       <div class="chips nchips">${chips.join('')}</div>
       <div class="row wrap" style="gap:6px">
         ${left && aiReady() && !tp ? `<button type="button" class="btn sm secondary" data-action="sg-tag">${icon('zap')} Разметить</button>` : ''}
+        ${trLeft && aiReady() && !trp ? `<button type="button" class="btn sm secondary" data-action="sg-translate">${icon('zap')} Перевести</button>` : ''}
         ${unread && filter !== 'saved' && filter !== 'useful' ? `<button type="button" class="btn sm secondary" data-action="sg-read-all">${icon('check')} Прочитано всё</button>` : ''}
       </div>
     </div>
@@ -125,9 +127,10 @@ function itemRow(i, terms = focusTerms()) {
       ${dups.length ? `<button type="button" class="link sg-dups-btn" data-action="sg-dups" data-id="${esc(i.id)}">+${dups.length} ${plural(dups.length, 'похожая', 'похожие', 'похожих')}</button>` : ''}
     </div>
     ${dups.length && dupsOpen ? `<div class="sg-dups">${dups.map(d => `<div class="tiny"><span class="muted">${esc(srcName(d.sourceId))}:</span> ${d.link ? `<a href="${esc(d.link)}" target="_blank" rel="noopener">${esc(d.title)}</a>` : esc(d.title)}</div>`).join('')}</div>` : ''}
-    <button type="button" class="sg-title" data-action="sg-toggle" data-id="${esc(i.id)}">${esc(i.title)}</button>
+    <button type="button" class="sg-title" data-action="sg-toggle" data-id="${esc(i.id)}">${esc(titleOf(i))}</button>
     ${i.brief ? `<div class="sg-brief">${esc(i.brief).split('\n').filter(Boolean).map(l => `<div>${l}</div>`).join('')}</div>` : briefing ? '<div class="sg-brief muted">Читаю статью…</div>' : ''}
-    ${i.summary && i.summary !== i.title && !(i.brief && !open) ? `<div class="sg-summary ${open ? '' : 'clamp'}">${esc(i.summary)}</div>` : ''}
+    ${summaryOf(i) && summaryOf(i) !== titleOf(i) && !(i.brief && !open) ? `<div class="sg-summary ${open ? '' : 'clamp'}">${esc(summaryOf(i))}</div>` : ''}
+    ${open && i.titleRu && titleOf(i) !== i.title ? `<div class="sg-orig tiny muted"><b>Оригинал:</b> ${esc(i.title)}${i.summary && i.summary !== i.title ? ` — ${esc(i.summary)}` : ''}</div>` : ''}
     <div class="sg-actions">
       ${i.link ? `<a class="btn sm secondary" href="${esc(i.link)}" target="_blank" rel="noopener" data-action="sg-open" data-id="${esc(i.id)}">${icon('link')} Открыть${host ? ` <span class="faint">${esc(host)}</span>` : ''}</a>` : ''}
       ${i.link && aiReady() && !i.brief ? `<button type="button" class="btn sm secondary" data-action="sg-brief" data-id="${esc(i.id)}" ${briefing ? 'disabled' : ''} title="Прочитать статью и пересказать в трёх строках">${icon('zap')} ${briefing ? 'Читаю…' : 'Кратко'}</button>` : ''}
@@ -181,6 +184,7 @@ function digestView() {
     <label class="row tiny muted" style="gap:8px;margin-top:10px"><input type="checkbox" data-sg-autotag ${s.signalsAutoTag !== false ? 'checked' : ''}> Размечать новые записи автоматически после обновления ленты</label>
     <label class="row tiny muted" style="gap:8px;margin-top:6px"><input type="checkbox" data-sg-autodigest ${s.signalsAutoDigest !== false ? 'checked' : ''}> Собирать сводку дня самой при первом открытии приложения</label>
     <label class="row tiny muted" style="gap:8px;margin-top:6px"><input type="checkbox" data-sg-weekly ${s.signalsWeekly !== false ? 'checked' : ''}> Обзор недели по понедельникам</label>
+    <label class="row tiny muted" style="gap:8px;margin-top:6px"><input type="checkbox" data-sg-translate ${s.signalsTranslate !== false ? 'checked' : ''}> Переводить новости не на русском (заголовок и анонс; оригинал виден по клику на заголовок)</label>
   </div>`;
   const past = [...digests('day').filter(d => d.id !== dg?.id), ...digests('week').filter(d => d.id !== wk?.id)].sort((a, b) => String(b.date).localeCompare(String(a.date)));
   const history = past.length ? `<details class="sg-past" data-block="signals-past" data-block-title="Прошлые сводки"><summary class="btn secondary sm">${icon('clock')} Прошлые сводки · ${past.length}</summary>
@@ -301,6 +305,8 @@ export async function render(root, { params }) {
   on(root, 'change', '[data-sg-autotag]', (e, el) => { db.setSettings({ signalsAutoTag: el.checked }); });
   on(root, 'change', '[data-sg-autodigest]', (e, el) => { db.setSettings({ signalsAutoDigest: el.checked }); });
   on(root, 'change', '[data-sg-weekly]', (e, el) => { db.setSettings({ signalsWeekly: el.checked }); });
+  on(root, 'change', '[data-sg-translate]', (e, el) => { db.setSettings({ signalsTranslate: el.checked }); rerender(); if (el.checked) doTranslate(); });
+  on(root, 'click', '[data-action="sg-translate"]', () => doTranslate());
   on(root, 'click', '[data-action="sg-refresh"]', () => doRefresh());
   on(root, 'click', '[data-action="sg-read-all"]', () => {
     let list = items().filter(i => !i.read); if (srcFilter) list = list.filter(i => i.sourceId === srcFilter); if (topicFilter) list = list.filter(i => i.topic === topicFilter);
@@ -320,12 +326,12 @@ export async function render(root, { params }) {
   on(root, 'click', '[data-action="sg-note"]', (e, el) => {
     const it = db.get('signalItems', el.dataset.id); if (!it) return;
     const src = sources().find(s => s.id === it.sourceId);
-    addNote({ type: /иде/i.test(it.topic || '') ? 'idea' : 'note', title: it.title, body: `${it.brief ? it.brief + '\n\n' : ''}${it.summary && it.summary !== it.title ? it.summary + '\n\n' : ''}${it.link}`, tags: ['сигналы', ...(it.topic ? [it.topic.toLowerCase()] : []), ...(src?.tag ? [src.tag] : [])], date: today(), ...(/иде/i.test(it.topic || '') ? { status: 'new', impact: 2, effort: 2 } : {}) });
+    addNote({ type: /иде/i.test(it.topic || '') ? 'idea' : 'note', title: titleOf(it), body: `${it.brief ? it.brief + '\n\n' : ''}${summaryOf(it) && summaryOf(it) !== titleOf(it) ? summaryOf(it) + '\n\n' : ''}${it.titleRu ? it.title + '\n' : ''}${it.link}`, tags: ['сигналы', ...(it.topic ? [it.topic.toLowerCase()] : []), ...(src?.tag ? [src.tag] : [])], date: today(), ...(/иде/i.test(it.topic || '') ? { status: 'new', impact: 2, effort: 2 } : {}) });
     db.update('signalItems', it.id, { read: true, saved: true }); toast(/иде/i.test(it.topic || '') ? 'Записано в идеи' : 'Записано в заметки'); rerender();
   });
   on(root, 'click', '[data-action="sg-task"]', (e, el) => {
     const it = db.get('signalItems', el.dataset.id); if (!it) return;
-    addTask({ title: it.title, notes: `${it.brief ? it.brief + '\n' : ''}${it.link}`, tags: ['сигналы'], link: it.link ? { kind: 'url', url: it.link, label: srcName(it.sourceId) } : null });
+    addTask({ title: titleOf(it), notes: `${it.brief ? it.brief + '\n' : ''}${it.link}`, tags: ['сигналы'], link: it.link ? { kind: 'url', url: it.link, label: srcName(it.sourceId) } : null });
     db.update('signalItems', it.id, { read: true }); toast('Задача добавлена в инбокс'); rerender();
   });
   // сводка
@@ -368,11 +374,19 @@ export async function render(root, { params }) {
     if (r) { refreshNote = r.added ? `+${r.added} ${plural(r.added, 'новая', 'новые', 'новых')}` : 'новых нет'; if (r.failed) toast(`Не загрузились: ${r.failed} ${plural(r.failed, 'источник', 'источника', 'источников')}`); }
     rerender();
     if (db.settings().signalsAutoTag !== false && untagged().length && aiReady()) doTag();
+    else if (db.settings().signalsTranslate !== false && untranslated().length && aiReady()) doTranslate();
   }
   async function doTag() {
     if (isTagging() || !aiReady()) return;
     const r = await tagNew({ onProgress: () => rerender() });
     if (r?.done) toast(`Размечено: ${r.done}${r.errors ? `, с ошибками: ${r.errors}` : ''}`);
+    rerender();
+    if (db.settings().signalsTranslate !== false && untranslated().length) doTranslate();
+  }
+  async function doTranslate() {
+    if (isTranslating() || !aiReady() || !untranslated().length) return;
+    const r = await translateNew({ onProgress: () => rerender() });
+    if (r?.done) toast(`Переведено: ${r.done}${r.errors ? `, с ошибками: ${r.errors}` : ''}`);
     rerender();
   }
   async function buildDigest(weekly) {

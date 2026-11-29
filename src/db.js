@@ -68,6 +68,7 @@ export const DEFAULT_SETTINGS = {
   signalsAutoTag: true,     // размечать новые записи моделью после обновления ленты
   signalsAutoDigest: true,  // утренняя сводка сама при первом открытии за день
   signalsWeekly: true,      // обзор недели по понедельникам
+  signalsTranslate: true,   // переводить новости не на русском (заголовок и анонс) моделью
 };
 
 const DB_NAME = 'lifeos';
