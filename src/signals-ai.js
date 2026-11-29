@@ -121,7 +121,7 @@ export async function translateNew({ onProgress, signal, limit = 80 } = {}) {
 // Загружает страницу по ссылке через мост, вытаскивает читаемый текст и просит модель пересказать в трёх строках.
 const briefBusy = new Set();
 export const isBriefing = (id) => briefBusy.has(id);
-function readable(html) {
+export function readable(html) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   for (const sel of ['script', 'style', 'noscript', 'nav', 'header', 'footer', 'aside', 'form', 'iframe', 'svg', '[role=navigation]', '.share', '.comments', '.related']) doc.querySelectorAll(sel).forEach(n => n.remove());
   const root = doc.querySelector('article') || doc.querySelector('main') || doc.querySelector('[itemprop=articleBody]') || doc.querySelector('.post, .entry-content, .article, .content') || doc.body;

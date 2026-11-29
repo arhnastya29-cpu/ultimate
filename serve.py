@@ -24,7 +24,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
 ROOT = os.path.dirname(os.path.abspath(__file__))
-MAX_BYTES = 3 * 1024 * 1024
+MAX_BYTES = 12 * 1024 * 1024   # ленты маленькие, но PDF исследований бывают крупнее
 UA = 'Mozilla/5.0 (Macintosh) ULTIMATE-Signals/1.0 (personal RSS reader)'
 TG_LOCK = threading.Lock()   # один сбор Telegram за раз
 # Защита Cloudflare перед WHOOP отвергает стандартную подпись Python (ошибка 1010), поэтому запросы к WHOOP идут с подписью браузера

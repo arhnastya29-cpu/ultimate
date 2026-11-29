@@ -2,6 +2,8 @@
 // с текстом (простая разметка), тегами, закреплением и ссылками [[Название страницы]].
 import { db } from '../db.js';
 import { esc, icon, modal, field, formRow, toast, on, fmtDate, sortBy, plural, statLine, emptyAction, pageMenu } from '../ui.js';
+import { researchList, researchMeta, bindResearch } from './kb-research.js';
+import { section as researchSection, ensureSection as ensureResearch, isResearchPage } from '../research.js';
 
 export const title = 'База знаний';
 
@@ -98,13 +100,17 @@ function openPageModal(p, presetSection) {
 }
 
 // ---------- Страница ----------
+let liveRoot = null;
+window.addEventListener('ultimate:research', () => { if (liveRoot?.isConnected) render(liveRoot, { internal: true }); });
 export async function render(root, { params = {}, internal = false } = {}) {
+  liveRoot = root;
   const key = JSON.stringify(params);
   if (!internal && key !== appliedParams) {
     appliedParams = key;
     if (params.page && db.get('kbPages', params.page)) { pageId = params.page; sectionId = db.get('kbPages', pageId).sectionId; editing = false; query = ''; }
     if (params.q != null) query = params.q;
   }
+  if (!researchSection() && !db.settings().researchInit) { ensureResearch(); db.setSettings({ researchInit: true }); }   // раздел «Исследования» один раз
   const sections = sortBy(db.all('kbSections'), s => s.order ?? 0);
   const pages = db.all('kbPages');
   if (sectionId && !sections.some(s => s.id === sectionId)) sectionId = null;
@@ -166,8 +172,10 @@ export async function render(root, { params = {}, internal = false } = {}) {
       ${editing
         ? `<form data-editor class="form"><textarea name="body" class="kb-editor" rows="18" placeholder="# Заголовок&#10;- список&#10;**жирный**, \`код\`, [[Ссылка на страницу]]">${esc(current.body || '')}</textarea>
             <div class="row between wrap" style="gap:8px"><span class="tiny faint"># заголовок · - список · **жирный** · [[Название страницы]] для ссылки</span><button class="btn sm" type="submit">${icon('check')} Сохранить</button></div></form>`
-        : `<div class="kb-body">${renderMarkup(current.body)}</div>`}
+        : `${isResearchPage(current) ? researchMeta(current) : ''}<div class="kb-body">${renderMarkup(current.body)}</div>`}
     </div>`;
+  } else if (section?.kind === 'research' && !searching) {
+    main = researchList({ section, list });
   } else {
     const tagChips = tagsHere.length ? [`<button class="chip ${!tagFilter ? 'active' : ''}" data-tag="">Все</button>`, ...tagsHere.map(t => `<button class="chip ${tagFilter === t ? 'active' : ''}" data-tag="${esc(t)}">#${esc(t)}</button>`)] : [];
     const filters = tagChips.length ? `<details class="kb-filter ${tagChips.length > 4 ? 'many' : 'few'}" open>
@@ -204,7 +212,8 @@ export async function render(root, { params = {}, internal = false } = {}) {
   on(view, 'click', '[data-action="new-section"]', () => openSectionModal(null));
   on(view, 'click', '[data-action="edit-section"]', () => { const s = db.get('kbSections', sectionId); if (s) openSectionModal(s); });
   on(view, 'click', '[data-action="section"]', (e, el) => { sectionId = el.dataset.id; pageId = null; query = ''; tagFilter = null; editing = false; rerender(); });
-  on(view, 'click', '[data-action="new-page"]', () => openPageModal(null, sectionId));
+  on(view, 'click', '[data-action="new-page"]', () => { if (section?.kind === 'research' && !searching && !current) { const t = view.querySelector('[data-rs-text]'); if (t) { t.focus(); t.scrollIntoView({ block: 'center' }); return; } } openPageModal(null, sectionId); });
+  bindResearch(view, { rerender, openPage: (id) => { pageId = id; editing = false; const p = db.get('kbPages', id); if (p) sectionId = p.sectionId; query = ''; rerender(); } });
   on(view, 'click', '[data-action="open"]', (e, el) => { pageId = el.dataset.id; editing = false; const p = db.get('kbPages', pageId); if (p) sectionId = p.sectionId; query = ''; rerender(); });
   view.addEventListener('keydown', (e) => { const el = e.target.closest('.kb-item[data-action="open"]'); if (el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); el.click(); } });
   on(view, 'click', '[data-action="back"]', () => { pageId = null; editing = false; rerender(); });

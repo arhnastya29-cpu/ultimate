@@ -40,3 +40,18 @@ details.kb-filter > summary svg { width: 14px; height: 14px; }
   .kb-page-head { flex-direction: column; align-items: stretch; }
   .kb-page-actions { justify-content: flex-end; }
 }
+
+/* Исследования */
+.rs-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 12px; margin-bottom: 12px; }
+.rs-grid .form { gap: 8px; }
+.rs-sug { padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.rs-why { color: var(--fg-2); margin-top: 4px; display: flex; gap: 6px; align-items: flex-start; }
+.rs-why svg { width: 14px; height: 14px; flex-shrink: 0; margin-top: 2px; color: var(--accent); }
+.rs-rate { display: inline-flex; gap: 4px; align-items: center; }
+.rs-item.is-liked { border-left: 3px solid var(--good); }
+.rs-item.is-disliked { opacity: .6; }
+.rs-meta { margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.rs-abs { margin-top: 8px; }
+.rs-abs > summary { cursor: pointer; }
+.rs-full { white-space: pre-wrap; max-height: 320px; overflow: auto; line-height: 1.5; }
+@media (max-width: 860px) { .rs-grid { grid-template-columns: 1fr; } }
