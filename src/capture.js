@@ -157,6 +157,7 @@ export function openCapture({ pageId = 'today', params = {}, type = null, text =
       <div class="cap-details" hidden></div>
       <div class="cap-foot">
         <button type="button" class="link" data-details>${icon('sliders')} Подробнее</button>
+        <button type="button" class="link" data-record title="Записать разговор целиком: расшифровка и задачи с компьютера">${icon('play')} Разговор</button>
         <span class="cap-hint tiny faint"></span>
         <button type="button" class="btn" data-save>${icon('check')} Сохранить</button>
       </div>
@@ -297,6 +298,7 @@ export function openCapture({ pageId = 'today', params = {}, type = null, text =
     if (e.target === wrap || e.target.closest('[data-close]')) return close();
     const tb = e.target.closest('[data-type]'); if (tb) { curType = tb.dataset.type; drawTypes(); drawDetails(); return; }
     if (e.target.closest('[data-details]')) { details = !details; drawDetails(); if (details) detEl.querySelector('input,select')?.focus(); return; }
+    if (e.target.closest('[data-record]')) { close(); import('./voice-rec.js').then(async (m) => { try { await m.start(); } catch (err) { toast(String(err.message || err), 5000); } location.hash = '#/record'; }); return; }
     if (e.target.closest('[data-save]')) save();
     if (e.target.closest('[data-mic]')) return;
   });

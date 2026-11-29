@@ -1,0 +1,13 @@
+/* Запись разговора (src/pages/record.js) */
+.rec { display: flex; flex-direction: column; gap: 14px; max-width: 760px; margin-top: 14px; }
+.rec-main { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 28px 18px; }
+.rec-btn { width: 112px; height: 112px; border-radius: 50%; border: 2px solid var(--line-2); background: var(--surface-2); cursor: pointer; display: flex; align-items: center; justify-content: center; transition: border-color .2s, transform .15s; }
+.rec-btn:hover { border-color: var(--accent); }
+.rec-btn:active { transform: scale(.96); }
+.rec-dot { width: 44px; height: 44px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 0 8px color-mix(in srgb, var(--bad) 18%, transparent); transition: border-radius .2s; }
+.rec-btn.on { border-color: var(--bad); }
+.rec-btn.on .rec-dot { border-radius: 10px; width: 36px; height: 36px; animation: cap-pulse 1.4s ease-in-out infinite; }
+.rec-timer { font-family: var(--font-num); font-size: 34px; font-weight: 600; letter-spacing: .04em; }
+.rec-item { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.rec-item:last-child { border-bottom: 0; }
+.rec-transcript { max-height: 40vh; overflow: auto; white-space: pre-wrap; line-height: 1.55; color: var(--fg-2); }

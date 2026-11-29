@@ -1,0 +1,129 @@
+// Запись разговора с телефона → распознавание на компьютере → задачи и итог обратно.
+// Телефон и компьютер напрямую не общаются: оба ходят в то же облако Supabase, что и синхронизация, и всё
+// зашифровано тем же ключом (пароль синхронизации). Таблицы: voice_chunks (куски звука ~8 с, зашифрованы) и
+// voice_sessions (статус от воркера: расшифровка, найденные пункты, итог — зашифрованный JSON).
+//
+// Safari отдаёт MediaRecorder audio/mp4, и куски по timeslice не самостоятельны (заголовок только в первом),
+// поэтому каждые CHUNK_SEC секунд рекордер останавливается и создаётся новый на том же потоке —
+// тогда каждый кусок целый файл. Неотправленные куски хранятся в очереди и досылаются с тем же seq.
+import { uid } from './db.js';
+import { vaultId, encryptBytes, decryptJSON, supa, syncNow, status as syncStatus } from './sync.js';
+
+const CHUNK_SEC = 8;
+const POLL_MS = 3000;
+const SILENT_MS = 20000;
+const LAST_KEY = 'ultimate_voice_last';
+
+let st = fresh();
+function fresh() { return { active: false, stopping: false, sessionId: null, seq: 0, startedAt: null, seconds: 0, sent: 0, queued: 0, error: '', status: null, statusAt: null, workerSilent: false, itemsSeen: 0, done: false, mime: '' }; }
+export const state = () => st;
+const emit = () => window.dispatchEvent(new Event('ultimate:voice'));
+
+let stream = null, rec = null, segTimer = null, pollTimer = null, tickTimer = null, wakeLock = null;
+const queue = [];        // { id, body } — ждут отправки по порядку
+let flushing = false;
+
+export const supported = () => !!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
+export const canRecord = () => supported() && !!vaultId();
+
+function pickMime() { for (const m of ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg']) { try { if (MediaRecorder.isTypeSupported(m)) return m; } catch {} } return ''; }
+
+export async function start() {
+  if (st.active) return st;
+  if (!supported()) throw new Error('Этот браузер не умеет записывать звук');
+  if (!vaultId()) throw new Error('Включите синхронизацию в Настройках: запись уходит в то же облако, под тем же паролем');
+  stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  st = { ...fresh(), active: true, sessionId: uid(), startedAt: new Date().toISOString(), mime: pickMime() };
+  try { localStorage.setItem(LAST_KEY, JSON.stringify({ sessionId: st.sessionId, startedAt: st.startedAt })); } catch {}
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
+  document.addEventListener('visibilitychange', onVisible);
+  startSegment();
+  tickTimer = setInterval(() => { st.seconds = Math.round((Date.now() - new Date(st.startedAt).getTime()) / 1000); emit(); }, 1000);
+  startPolling(st.sessionId);
+  emit();
+  return st;
+}
+async function onVisible() { if (document.visibilityState === 'visible' && st.active && !wakeLock) { try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {} } }
+
+function startSegment() {
+  if (!stream || st.stopping) return;
+  try { rec = new MediaRecorder(stream, st.mime ? { mimeType: st.mime, audioBitsPerSecond: 32000 } : undefined); }
+  catch { rec = new MediaRecorder(stream); }
+  const mySeq = st.seq++;
+  const t0 = Date.now();
+  rec.ondataavailable = (e) => { if (e.data && e.data.size > 0) upload(mySeq, e.data, rec.mimeType || st.mime, (Date.now() - t0) / 1000); };
+  rec.onstop = () => { if (!st.stopping) startSegment(); };
+  rec.onerror = () => { st.error = 'Ошибка записи'; emit(); };
+  rec.start();
+  segTimer = setTimeout(() => { try { if (rec.state !== 'inactive') rec.stop(); } catch {} }, CHUNK_SEC * 1000);
+}
+
+async function upload(mySeq, blob, mime, seconds) {
+  try {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const enc = await encryptBytes(bytes);
+    queue.push({ id: `${st.sessionId}-${mySeq}`, body: { id: `${st.sessionId}-${mySeq}`, vault_id: vaultId(), session_id: st.sessionId, seq: mySeq, kind: 'audio', mime, seconds: Math.round(seconds * 10) / 10, blob: enc } });
+    st.queued = queue.length; emit();
+    flush();
+  } catch (e) { st.error = 'Не удалось подготовить кусок: ' + (e.message || e); emit(); }
+}
+async function flush() {
+  if (flushing) return; flushing = true;
+  try {
+    while (queue.length) {
+      const item = queue[0];
+      try { await supa('voice_chunks', { method: 'POST', body: item.body, prefer: 'return=minimal' }); queue.shift(); st.sent++; st.queued = queue.length; st.error = ''; emit(); }
+      catch (e) {
+        if (/409/.test(e.message)) { queue.shift(); continue; }          // уже есть — считаем отправленным
+        st.error = 'Облако недоступно, кусок подождёт: ' + (e.message || e); emit();
+        await new Promise(r => setTimeout(r, 3000));
+        if (!st.active && !st.stopping && !queue.length) break;
+      }
+    }
+  } finally { flushing = false; }
+}
+
+export async function stop() {
+  if (!st.active) return;
+  st.stopping = true; st.active = false; emit();
+  clearTimeout(segTimer); clearInterval(tickTimer);
+  document.removeEventListener('visibilitychange', onVisible);
+  try { if (rec && rec.state !== 'inactive') rec.stop(); } catch {}
+  await new Promise(r => setTimeout(r, 400));   // дождаться последнего ondataavailable
+  try { stream?.getTracks().forEach(t => t.stop()); } catch {}
+  try { await wakeLock?.release(); } catch {} wakeLock = null;
+  queue.push({ id: `${st.sessionId}-${st.seq}`, body: { id: `${st.sessionId}-${st.seq}`, vault_id: vaultId(), session_id: st.sessionId, seq: st.seq++, kind: 'stop' } });
+  st.queued = queue.length; emit();
+  await flush();
+  st.stopping = false; emit();
+}
+export function discard() { stopPolling(); st = fresh(); emit(); }
+
+// ---------- статус от воркера ----------
+function startPolling(sessionId) {
+  stopPolling();
+  const since = Date.now();
+  const tick = async () => {
+    try {
+      const rows = await supa(`voice_sessions?id=eq.${encodeURIComponent(sessionId)}&select=blob,updated_at`);
+      if (rows?.[0]?.blob) {
+        const s = await decryptJSON(rows[0].blob);
+        const n = Array.isArray(s.items) ? s.items.length : 0;
+        const grew = n > st.itemsSeen, done = s.status === 'done';
+        st.status = s; st.statusAt = Date.now(); st.workerSilent = false; st.itemsSeen = n;
+        if ((grew || (done && !st.done)) && syncStatus().enabled) syncNow().catch(() => {});
+        if (done) { st.done = true; if (!st.active && !st.stopping) { emit(); setTimeout(stopPolling, 12000); return; } }
+      } else if (Date.now() - since > SILENT_MS && !st.status) st.workerSilent = true;
+      if (st.statusAt && Date.now() - st.statusAt > 90000 && st.active) st.workerSilent = true;
+    } catch (e) { console.warn('voice status', e); }
+    emit();
+  };
+  pollTimer = setInterval(tick, POLL_MS); tick();
+}
+function stopPolling() { clearInterval(pollTimer); pollTimer = null; }
+// После перезагрузки страницы: показать итог последней записи
+export function resumeLast() {
+  if (st.active || st.sessionId) return st;
+  try { const last = JSON.parse(localStorage.getItem(LAST_KEY) || 'null'); if (last?.sessionId && Date.now() - new Date(last.startedAt).getTime() < 6 * 3600 * 1000) { st = { ...fresh(), sessionId: last.sessionId, startedAt: last.startedAt }; startPolling(last.sessionId); } } catch {}
+  return st;
+}

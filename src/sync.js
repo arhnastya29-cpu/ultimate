@@ -100,6 +100,22 @@ async function decryptState(blob) {
   return JSON.parse(dec.decode(plain));
 }
 
+// ---------- для записи разговоров (src/voice-rec.js): тот же ключ, тот же формат blob ----------
+export function vaultId() { return cfg?.vaultId || null; }
+export async function encryptBytes(bytes) {
+  const key = await getKey();
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes));
+  return `p1.${b64(iv)}.${b64(ct)}`;
+}
+export async function decryptJSON(blob) { return decryptState(blob); }
+// Запрос к REST Supabase (таблицы voice_chunks, voice_sessions). Возвращает JSON для GET, иначе null.
+export async function supa(path, { method = 'GET', body = null, prefer = '' } = {}) {
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, { method, headers: headers(prefer ? { Prefer: prefer } : {}), body: body == null ? undefined : JSON.stringify(body) });
+  if (!r.ok) throw new Error(`облако ответило ${r.status}${r.status === 404 ? ' (таблицы ещё не созданы?)' : ''}`);
+  return method === 'GET' ? r.json() : null;
+}
+
 // ---------- Supabase REST ----------
 function headers(extra = {}) {
   return { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}`, 'Content-Type': 'application/json', ...extra };
