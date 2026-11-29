@@ -181,7 +181,7 @@ export async function fullText(item, { signal } = {}) {
   if (t.length < 200) throw new Error('На странице не нашлось текста статьи — откройте её по ссылке');
   return t.slice(0, 40000);
 }
-// Перевод длинного текста: моделью кусками, если она есть, иначе через Google по абзацам
+// Перевод длинного текста: через Google по абзацам (быстро); моделью — только если Google-перевод выключен в настройках
 export async function translateLong(text, { signal, onPart } = {}) {
   const paras = String(text).split(/\n+/).map(x => x.trim()).filter(Boolean);
   const chunks = []; let cur = '';
@@ -190,7 +190,8 @@ export async function translateLong(text, { signal, onPart } = {}) {
   const out = [];
   for (const c of chunks.slice(0, 20)) {
     if (signal?.aborted) break;
-    const ru = aiReady() && c.length > 400
+    // Длинный текст локальная модель переводит минутами, поэтому по умолчанию — Google (секунда на кусок); модель — только если Google выключен
+    const ru = db.settings().signalsTranslateWeb === false && aiReady()
       ? String(await askPlain(`Переведи на русский точно и естественно, сохраняя абзацы, названия компаний и цифры. Верни только перевод.\n\n${c}`, { signal, maxTokens: 1500 }) || '').trim()
       : await gtranslate(c, signal);
     out.push(ru); onPart?.(out.join('\n\n'));
