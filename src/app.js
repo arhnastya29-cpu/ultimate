@@ -181,13 +181,13 @@ function moveIndicator(activeId) {
 // себя сами, поэтому кнопка добавляется наблюдателем после любой перерисовки.
 function ensureHeadMenu() {
   if (!isNarrow()) return;
-  const head = pageRoot.querySelector('.page-head'); if (!head || head.querySelector('.head-menu')) return;
+  const head = main.querySelector('#page .page-head'); if (!head || head.querySelector('.head-menu')) return;
   let acts = head.querySelector('.actions');
   if (!acts) { acts = document.createElement('div'); acts.className = 'actions'; head.appendChild(acts); }
   acts.insertAdjacentHTML('beforeend', `<button type="button" class="head-menu" data-more-menu aria-label="Все разделы">${icon('menu')}</button>`);
 }
 let headMenuTm = null;
-new MutationObserver(() => { clearTimeout(headMenuTm); headMenuTm = setTimeout(ensureHeadMenu, 20); }).observe(pageRoot, { childList: true, subtree: true });
+new MutationObserver(() => { clearTimeout(headMenuTm); headMenuTm = setTimeout(ensureHeadMenu, 20); }).observe(main, { childList: true, subtree: true });   // main статичен, #page может пересоздаваться
 
 // Заголовок и каркас нужной страницы до загрузки данных — без вспышки «Сегодня».
 function paintSkeleton() {
