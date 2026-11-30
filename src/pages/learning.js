@@ -6,6 +6,8 @@ import {
   tabs, statLine, emptyAction, pageMenu,
 } from '../ui.js';
 
+import { exploreView, bindExplore } from './learn-explore.js';
+
 export const title = 'Обучение';
 
 // ---------- Справочники ----------
@@ -32,7 +34,7 @@ const GRADES = [
   { key: 'easy', label: 'Легко', cls: 'good' },
 ];
 const LEARNED_INTERVAL = 21;
-const TABS = [['now', 'Сейчас'], ['items', 'Материалы'], ['areas', 'Области'], ['cards', 'Карточки'], ['stats', 'Статистика']];
+const TABS = [['now', 'Сейчас'], ['map', 'Карта'], ['items', 'Материалы'], ['areas', 'Области'], ['cards', 'Карточки'], ['stats', 'Статистика']];
 const STEP = 10; // «следующий шаг» = +10% прогресса материала
 
 // ---------- Локальное состояние (переживает перерисовку) ----------
@@ -259,6 +261,8 @@ export async function render(root, ctx = {}) {
         <div class="list">${recent.slice(0, 5).map(sessionRow).join('')}</div>
       </div>` : ''}`;
     }
+  } else if (tab === 'map') {
+    body = exploreView(areas);
   } else if (tab === 'items') {
     const segBtn = (key, label) => `<button type="button" class="chip ${itemFilter === key ? 'active' : ''}" data-action="filter" data-filter="${key}">${label}</button>`;
     body = items.length
@@ -354,6 +358,8 @@ export async function render(root, ctx = {}) {
   </div>`;
 
   const page = root.firstElementChild;
+  let exploreCleanup = null;
+  if (tab === 'map') exploreCleanup = bindExplore(page, rerender, areas, { openItem: (defaults) => openItemModal(null, defaults), editItem: (it) => openItemModal(it) });
 
   // Таймер
   if (timerStart) {
@@ -396,14 +402,16 @@ export async function render(root, ctx = {}) {
     });
   }
 
-  function openItemModal(it) {
+  // defaults: { areaId, mapKey, mapLabel } — материал, привязанный к эпохе или подтеме на «Карте»
+  function openItemModal(it, defaults = {}) {
+    const mapKey = it?.mapKey ?? defaults.mapKey ?? null, mapLabel = it?.mapLabel ?? defaults.mapLabel ?? '';
     modal({
-      title: it ? 'Материал' : 'Новый материал',
+      title: it ? 'Материал' : mapLabel ? `Материал: ${mapLabel}` : 'Новый материал',
       body: `
         ${field({ name: 'title', label: 'Название', value: it?.title ?? '', required: true, placeholder: 'Курс, книга, статья…' })}
         ${formRow(
-          field({ name: 'areaId', label: 'Область', type: 'select', value: it?.areaId ?? selectedArea ?? '', options: areaOptions() }),
-          field({ name: 'type', label: 'Тип', type: 'select', value: it?.type ?? 'course', options: Object.entries(TYPES) }),
+          field({ name: 'areaId', label: 'Область', type: 'select', value: it?.areaId ?? defaults.areaId ?? selectedArea ?? '', options: areaOptions() }),
+          field({ name: 'type', label: 'Тип', type: 'select', value: it?.type ?? defaults.type ?? 'course', options: Object.entries(TYPES) }),
         )}
         ${formRow(
           field({ name: 'status', label: 'Статус', type: 'select', value: it?.status ?? (it ? 'planned' : 'active'), options: Object.entries(STATUSES) }),
@@ -413,7 +421,7 @@ export async function render(root, ctx = {}) {
         ${field({ name: 'notes', label: 'Заметки', type: 'textarea', value: it?.notes ?? '', rows: 3 })}`,
       onSubmit: (d) => {
         const progress = clamp(Number(d.progress) || 0, 0, 100);
-        const rec = { title: d.title, areaId: d.areaId || null, type: d.type, status: d.status, progress, url: d.url || '', notes: d.notes || '' };
+        const rec = { title: d.title, areaId: d.areaId || null, type: d.type, status: d.status, progress, url: d.url || '', notes: d.notes || '', mapKey, mapLabel };
         if (it) db.update('learningItems', it.id, rec); else db.add('learningItems', rec);
         toast(it ? 'Материал обновлён' : 'Материал добавлен');
       },
@@ -582,5 +590,5 @@ export async function render(root, ctx = {}) {
     }
   });
 
-  return () => { if (timerInterval) { clearInterval(timerInterval); timerInterval = null; } };
+  return () => { exploreCleanup?.(); if (timerInterval) { clearInterval(timerInterval); timerInterval = null; } };
 }

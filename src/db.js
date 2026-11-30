@@ -32,7 +32,7 @@ export const COLLECTIONS = [
   'signalSources', 'signalItems', 'signalDigests',
   'whoopDays',
   'chatDigests',
-  'learnTopics',
+  'learnTopics', 'learnExplore',
 ];
 
 export const DEFAULT_SETTINGS = {

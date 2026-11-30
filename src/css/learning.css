@@ -36,3 +36,28 @@
   .ln-timer .btn { min-height: 44px; }
   .ln-areas { grid-template-columns: 1fr; }
 }
+
+/* Карта области: лента времени и карта тем */
+.xp-timeline { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 2px 0 6px; }
+.xp-timeline::-webkit-scrollbar { display: none; }
+.xp-seg { flex: 0 0 auto; min-width: 118px; height: 64px; padding: 8px 10px; border-radius: 14px; border: 1px solid var(--line); background: var(--soft, var(--surface-2)); color: var(--fg); display: flex; flex-direction: column; justify-content: flex-end; gap: 3px; text-align: left; position: relative; }
+.xp-seg::before { content: ""; position: absolute; left: 10px; right: 10px; top: 8px; height: 3px; border-radius: 2px; background: var(--line-2); }
+.xp-seg.has::before { background: var(--accent); opacity: .6; }
+.xp-seg.active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.xp-seg.active::before { background: var(--accent-ink); opacity: .5; }
+.xp-seg-years { font-family: var(--font-num); font-size: 10px; opacity: .8; }
+.xp-seg-label { font-size: 12.5px; font-weight: 700; line-height: 1.2; }
+.xp-title { font-size: 17px; }
+.xp-body { margin-top: 10px; line-height: 1.55; white-space: pre-wrap; }
+.xp-events { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; border-left: 2px solid var(--line); padding-left: 12px; }
+.xp-ev { display: flex; gap: 10px; font-size: 13.5px; line-height: 1.45; }
+.xp-year { flex: 0 0 96px; font-family: var(--font-num); font-size: 12px; color: var(--accent); padding-top: 2px; }
+.xp-why { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--soft, var(--surface-2)); display: flex; gap: 8px; align-items: flex-start; }
+.xp-why svg { width: 14px; height: 14px; flex-shrink: 0; margin-top: 3px; color: var(--accent); }
+.xp-sec-head { display: flex; align-items: center; gap: 12px; width: 100%; background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.xp-num { width: 28px; height: 28px; border-radius: 9px; background: var(--soft, var(--surface-2)); display: grid; place-items: center; font-family: var(--font-num); font-size: 12px; flex-shrink: 0; }
+.chip.xp-have { border-color: var(--accent); }
+@media (max-width: 860px) { .xp-ev { flex-direction: column; gap: 2px; } .xp-year { flex: none; } }
+
+.xp-mats { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.xp-mats .list-item { min-height: 40px; padding: 6px 0; }
