@@ -2,7 +2,7 @@
 // обещания со сроками → в План, затишье с важными людьми, разбор рабочих групп, сводка за день, выбор чатов.
 // Переписка не хранится в базе приложения; разбор делает локальная модель (Claude — только с явного разрешения).
 import { db } from '../db.js';
-import { esc, icon, toast, on, today, fmtDate, tabs, statLine, pageMenu, plural } from '../ui.js';
+import { esc, icon, toast, on, today, fmtDate, tabs, statLine, pageMenu, plural, modal, field } from '../ui.js';
 import { addTask, addNote } from '../model.js';
 import { aiReady, aiProvider, askPlain, aiLabel } from '../ai.js';
 import * as tg from '../tg.js';
@@ -142,6 +142,8 @@ const hiddenSet = () => new Set(Array.isArray(db.settings().chatsHidden) ? db.se
 const isHidden = (text) => hiddenSet().has(norm(text));
 const hideRow = (text) => { const list = [...hiddenSet()]; list.push(norm(text)); db.setSettings({ chatsHidden: [...new Set(list)].slice(-400) }); };
 const hideBtn = (text) => `<button type="button" class="icon-btn sm tg-hide" data-action="tg-hide" data-key="${esc(text)}" aria-label="Не важно, скрыть" title="Не важно: скрыть эту строку">${icon('x')}</button>`;
+// Человек для строки разбора: пилюля с именем, если связка есть, иначе кнопка «кто это?»
+const personChip = (x) => { const p = tg.personForRow(x); const cid = tg.chatIdByName(x.chat); const linked = cid && tg.personForChat(cid); return linked ? `<a class="pill accent" href="#/people?id=${esc(linked.id)}">${icon('user')} ${esc(linked.name)}</a>` : cid ? `<button type="button" class="chip xs" data-action="tg-link" data-chat="${esc(cid)}" data-guess="${esc(p?.id || '')}" title="Связать чат с карточкой человека">${icon('user')} ${p ? `это ${esc(p.name)}?` : 'кто это?'}</button>` : ''; };
 const doneChip = (t) => `<a class="chip xs active good" href="#/plan?tab=all" title="Открыть в Плане">${icon('check')} ${t.date ? 'в Плане' : 'в задачах'}</a>`;
 const dueLabel = (x) => { const d = isoDay(x.due_date); return d ? `<span class="${d < today() ? 'bad' : d === today() ? 'warn' : 'accent'}">${esc(fmtDate(d))}</span>${x.due ? ` (${esc(x.due)})` : ''}` : x.due ? esc(x.due) : ''; };
 function renderResult(r) {
@@ -156,6 +158,8 @@ function renderResult(r) {
   if (arr('my_promises').length) sec.push(`<h4>Я обещала${withDue.length > 1 ? ` <button type="button" class="link" style="text-transform:none;letter-spacing:0;font-weight:500" data-action="tg-plan-all">все со сроком в План (${withDue.length})</button>` : ''}</h4>${arr('my_promises').map(x => row(esc(x.text || ''), `${esc(x.chat || '')}${x.due || x.due_date ? ` · ${dueLabel(x)}` : ''}`, taskBtn(x.text || '', `Обещание в чате ${x.chat || ''}${x.due ? `, срок: ${x.due}` : ''}`, x, 'data-source="promise"'), x.text || '')).join('')}`);
   if (arr('their_promises').length) sec.push(`<h4>Мне обещали</h4>${arr('their_promises').map(x => row(esc(x.text || ''), `${esc(x.who || '')} · ${esc(x.chat || '')}${x.due || x.due_date ? ` · ${dueLabel(x)}` : ''}`, taskBtn(`${x.who || 'Собеседник'}: ${x.text || ''}`, `Обещали в чате ${x.chat || ''}${x.due ? `, срок: ${x.due}` : ''}`, x, 'data-direction="theirs"'), x.text || '')).join('')}`);
   if (arr('requests').length) sec.push(`<h4>Просьбы и задачи</h4>${arr('requests').map(x => row(esc(x.text || ''), `${esc(x.who || '')} · ${esc(x.chat || '')}${x.due_date ? ` · ${dueLabel(x)}` : ''}`, taskBtn(x.text || '', `Просьба от ${x.who || ''} в чате ${x.chat || ''}`, x), x.text || '')).join('')}`);
+  if (arr('feedback').length) sec.push(`<h4>Рекомендации и замечания</h4>${arr('feedback').map(x => { const saved = db.all('notes').some(n => n.type === 'recommendation' && norm(n.title) === norm(x.text)); return row(`<span class="pill ${/замеч/i.test(x.kind || '') ? 'warn' : /похвал/i.test(x.kind || '') ? 'good' : 'accent'}">${esc(x.kind || 'рекомендация')}</span> ${esc(x.text || '')}`, `${esc(x.who || '')} · ${esc(x.chat || '')} ${personChip(x)}`, saved ? `<span class="chip xs active good">${icon('check')} в карточке</span>` : `<button type="button" class="btn sm secondary" data-action="tg-reco" data-text="${esc(x.text || '')}" data-who="${esc(x.who || '')}" data-chat="${esc(x.chat || '')}" data-kind="${esc(x.kind || '')}">${icon('pen')} В карточку</button>`, x.text || ''); }).join('')}`);
+  if (arr('personal').length) sec.push(`<h4>Личное</h4>${arr('personal').map(x => { const p = tg.personForRow(x); return row(esc(x.fact || ''), `${esc(x.who || '')} · ${esc(x.chat || '')} ${personChip(x)}${x.suggest ? `<div class="tiny accent" style="margin-top:2px">${icon('zap')} ${esc(x.suggest)}</div>` : ''}`, `<span class="row wrap" style="gap:4px">${p ? `<button type="button" class="btn sm secondary" data-action="tg-personal-note" data-person="${esc(p.id)}" data-text="${esc(x.fact || '')}" data-who="${esc(x.who || '')}">${icon('pen')} Записать</button>` : `<button type="button" class="btn sm secondary" data-action="tg-person-new" data-name="${esc(x.who || x.chat || '')}" data-chat="${esc(x.chat || '')}" data-text="${esc(x.fact || '')}">${icon('plus')} Карточка</button>`}${x.suggest ? `<button type="button" class="btn sm secondary" data-action="tg-task" data-title="${esc(`Написать ${x.who || ''}: ${x.suggest}`)}" data-notes="${esc(x.fact || '')}" data-date="${today()}" data-chat="${esc(tg.chatIdByName(x.chat) || '')}">${icon('check')} Напомнить</button>` : ''}</span>`, x.fact || ''); }).join('')}`);
   if (arr('summary').length) sec.push(`<h4>Что важного</h4><ul class="tg-summary">${arr('summary').map(x => { const t = typeof x === 'string' ? x : JSON.stringify(x); return `<li><span>${esc(t)}</span> ${hideBtn(t)}</li>`; }).join('')}</ul>`);
   return sec.length ? `<div class="tg-sec">${sec.join('')}</div>` : '<div class="small muted">Ничего важного: никто не ждёт, обещаний и просьб нет.</div>';
 }
@@ -186,7 +190,7 @@ function chatsView() {
   return `<div class="card" data-block="tg-chats" data-block-title="Чаты">
     <div class="section-title"><h2>${icon('users')} Люди и группы</h2><span class="tiny muted">${list.length - ex.size} из ${list.length} в разборе</span></div>
     <div class="tiny muted" style="margin-bottom:8px">Галочка — учитывать чат в разборе. Звёздочка — важный человек: его ожидание ответа поднимается вверх и показывается на главной. «Не важно» — не напоминать об этом чате.</div>
-    <div class="list">${list.map(c => `<div class="tg-chat ${ex.has(c.id) ? 'off' : ''} ${tg.priorityOf(c.id) > 0 ? 'is-vip' : ''}"><input type="checkbox" data-tg-include="${esc(c.id)}" ${ex.has(c.id) ? '' : 'checked'} aria-label="Учитывать в разборе"><div class="main"><button type="button" class="small bold ellipsis link" style="text-align:left" data-action="tg-open-chat" data-id="${esc(c.id)}">${esc(c.name)}</button><div class="tiny muted">${c.kind === 'group' ? 'группа' : 'личный'} · ${ago(c.lastAt)}${c.unread ? ` · непрочитано ${c.unread}` : ''}</div></div>${c.kind === 'user' ? prioBtns(c) : `<button type="button" class="chip xs" data-action="tg-go-groups">разбор</button>`}</div>`).join('')}</div>
+    <div class="list">${list.map(c => `<div class="tg-chat ${ex.has(c.id) ? 'off' : ''} ${tg.priorityOf(c.id) > 0 ? 'is-vip' : ''}"><input type="checkbox" data-tg-include="${esc(c.id)}" ${ex.has(c.id) ? '' : 'checked'} aria-label="Учитывать в разборе"><div class="main"><button type="button" class="small bold ellipsis link" style="text-align:left" data-action="tg-open-chat" data-id="${esc(c.id)}">${esc(c.name)}</button><div class="tiny muted">${c.kind === 'group' ? 'группа' : 'личный'} · ${ago(c.lastAt)}${c.unread ? ` · непрочитано ${c.unread}` : ''}</div></div>${c.kind === 'user' ? `<span class="row wrap" style="gap:4px;justify-content:flex-end">${(() => { const lp = tg.personForChat(c.id); const g = lp ? null : tg.guessPerson(c.name); return lp ? `<a class="pill accent" href="#/people?id=${esc(lp.id)}" title="Карточка человека">${icon('user')} ${esc(lp.name)}</a>` : `<button type="button" class="chip xs" data-action="tg-link" data-chat="${esc(c.id)}" data-guess="${esc(g?.id || '')}">${icon('user')} ${g ? `это ${esc(g.name)}?` : 'кто это?'}</button>`; })()}${prioBtns(c)}</span>` : `<button type="button" class="chip xs" data-action="tg-go-groups">разбор</button>`}</div>`).join('')}</div>
   </div>`;
 }
 
@@ -248,6 +252,16 @@ export async function render(root, { params, navigate }) {
   on(root, 'click', '[data-action="tg-draft"]', (e, el) => draft(el.dataset.id));
   on(root, 'click', '[data-action="tg-copy"]', async (e, el) => { const t = drafts[el.dataset.id]; if (!t) return; try { await navigator.clipboard.writeText(t); toast('Скопировано — вставьте в Telegram'); } catch { toast('Не удалось скопировать'); } });
   on(root, 'click', '[data-action="tg-dismiss"]', (e, el) => { tg.dismiss(el.dataset.id, el.dataset.msg); toast('Прочитано — напомню, когда напишут снова'); rerender(); });
+  on(root, 'click', '[data-action="tg-link"]', (e, el) => openLinkModal(el.dataset.chat, el.dataset.guess));
+  on(root, 'click', '[data-action="tg-reco"]', (e, el) => {
+    const x = { chat: el.dataset.chat, who: el.dataset.who, text: el.dataset.text };
+    const save = (p) => { addNote({ type: 'recommendation', title: x.text, body: `${x.who || ''}${x.chat && x.chat !== x.who ? ` (${x.chat})` : ''}${el.dataset.kind ? ` · ${el.dataset.kind}` : ''}`, personId: p?.id || null, date: today(), tags: ['чаты'] }); toast(p ? `Записано в карточку ${p.name}` : 'Записано в заметки'); };
+    const cid = tg.chatIdByName(x.chat); const p = cid ? tg.personForChat(cid) : null;
+    if (p) return save(p);
+    openLinkModal(cid, tg.personForRow(x)?.id || '', { name: x.who || x.chat, then: save });
+  });
+  on(root, 'click', '[data-action="tg-personal-note"]', (e, el) => { const p = db.get('people', el.dataset.person); if (!p) return; addNote({ type: 'note', title: el.dataset.text, body: `Из переписки, ${fmtDate(today())}`, personId: p.id, date: today(), tags: ['чаты', 'личное'] }); toast(`Записано в карточку ${p.name}`); });
+  on(root, 'click', '[data-action="tg-person-new"]', (e, el) => { const cid = tg.chatIdByName(el.dataset.chat); openLinkModal(cid, '', { name: el.dataset.name, then: (p) => { if (el.dataset.text) addNote({ type: 'note', title: el.dataset.text, body: `Из переписки, ${fmtDate(today())}`, personId: p.id, date: today(), tags: ['чаты', 'личное'] }); toast(`Карточка «${p.name}» готова`); } }); });
   on(root, 'click', '[data-action="tg-hide"]', (e, el) => { hideRow(el.dataset.key); toast('Скрыто'); });
   on(root, 'click', '[data-action="tg-undismiss"]', () => { tg.setPrefs({ dismissed: {} }); rerender(); });
   on(root, 'click', '[data-action="tg-prio"]', (e, el) => { const v = Number(el.dataset.v); const cur = tg.priorityOf(el.dataset.id); tg.setPriority(el.dataset.id, cur === v ? 0 : v); toast(cur === v ? 'Обычный чат' : v > 0 ? 'Важный человек' : 'Не важно — напоминать не буду'); rerender(); });
@@ -256,7 +270,8 @@ export async function render(root, { params, navigate }) {
   on(root, 'click', '[data-action="tg-task"]', (e, el) => {
     const ex = existingTask(el.dataset.title); if (ex) { toast(ex.date ? 'Уже в Плане' : 'Уже в задачах'); rerender(); return; }
     const chat = el.dataset.chat ? tg.chatOf(el.dataset.chat) : null;
-    const t = addTask({ title: el.dataset.title, notes: el.dataset.notes || '', date: isoDay(el.dataset.date) || null, source: el.dataset.source || 'manual', direction: el.dataset.direction || 'mine', tags: ['чаты'],
+    const pForTask = chat ? tg.personForChat(chat.id) : null;
+    const t = addTask({ title: el.dataset.title, notes: el.dataset.notes || '', date: isoDay(el.dataset.date) || null, source: pForTask ? (el.dataset.source === 'promise' || el.dataset.direction === 'theirs' ? 'promise' : el.dataset.source || 'manual') : (el.dataset.source || 'manual'), direction: el.dataset.direction || 'mine', personId: pForTask?.id || null, tags: ['чаты'],
       link: chat ? { kind: 'tg', chat: chat.id, name: chat.name, msg: Number(el.dataset.msg) || null, url: tg.chatLink(chat, Number(el.dataset.msg) || null) } : null });
     if (t) { toast(t.date ? `Задача в Плане на ${fmtDate(t.date)}` : 'Задача добавлена в инбокс'); el.outerHTML = doneChip(t); }
   });
@@ -271,6 +286,28 @@ export async function render(root, { params, navigate }) {
   on(root, 'change', '[data-tg-syncsum]', (e, el) => { db.setSettings({ chatsSyncSummary: el.checked }); if (el.checked) { const s = tg.lastSummary(); if (s) tg.saveSummary(s); } });
   on(root, 'change', '[data-tg-include]', (e, el) => { const ex = new Set(tg.prefs().exclude); if (el.checked) ex.delete(el.dataset.tgInclude); else ex.add(el.dataset.tgInclude); tg.setPrefs({ exclude: [...ex] }); rerender(); });
 
+  // «Кто это?»: связать чат с существующей карточкой или создать новую; then(person) — что сделать после
+  function openLinkModal(chatId, guessId = '', { name = '', then = null } = {}) {
+    const chat = chatId ? tg.chatOf(chatId) : null;
+    const title = name || chat?.name || '';
+    const people = db.all('people').map(p => [p.id, p.name + (p.type === 'ceo' ? ' (CEO)' : '')]);
+    modal({
+      title: chat ? `Кто такой «${chat.name}»?` : `Карточка «${title}»`,
+      submitText: 'Связать',
+      body: `<div class="form">
+        ${field({ name: 'personId', label: 'Это человек из «Людей»', type: 'select', value: guessId || '', options: [['', '— новая карточка —'], ...people] })}
+        ${field({ name: 'name', label: 'Имя для новой карточки', value: title, placeholder: 'Как записать в «Людях»' })}
+        <div class="tiny muted">Связка запоминается один раз: обещания, рекомендации и личное из этого чата будут попадать в карточку человека.</div>
+      </div>`,
+      onSubmit: (d) => {
+        let p = d.personId ? db.get('people', d.personId) : null;
+        if (!p) { const nm = String(d.name || title).trim(); if (!nm) { toast('Укажите имя'); return false; } p = db.add('people', { name: nm, type: 'other', role: '', org: '', tg: chat?.username ? '@' + chat.username : '', email: '', phone: '', tags: [], notes: '', aliases: chat?.name && chat.name !== nm ? [chat.name] : [] }); }
+        if (chatId) tg.linkChatToPerson(chatId, p.id);
+        toast(`Связано: ${chat?.name || title} → ${p.name}`);
+        then?.(p); rerender();
+      },
+    });
+  }
   async function boot(force) {
     loadError = '';
     try { await tg.refreshStatus(); if (tg.tgStatus()?.session) await tg.load(); }
@@ -330,6 +367,8 @@ function summaryText(r) {
   if (arr('my_promises').length) L.push('Я обещала:\n' + arr('my_promises').map(x => `- ${x.text || ''}${x.due_date || x.due ? ` — ${x.due_date || x.due}` : ''} (${x.chat || ''})`).join('\n'));
   if (arr('their_promises').length) L.push('Мне обещали:\n' + arr('their_promises').map(x => `- ${x.who || ''}: ${x.text || ''}${x.due_date || x.due ? ` — ${x.due_date || x.due}` : ''}`).join('\n'));
   if (arr('requests').length) L.push('Просьбы:\n' + arr('requests').map(x => `- ${x.who || ''}: ${x.text || ''}`).join('\n'));
+  if (arr('feedback').length) L.push('Рекомендации и замечания:\n' + arr('feedback').map(x => `- ${x.who || ''}: ${x.text || ''}`).join('\n'));
+  if (arr('personal').length) L.push('Личное:\n' + arr('personal').map(x => `- ${x.who || ''}: ${x.fact || ''}${x.suggest ? ` → ${x.suggest}` : ''}`).join('\n'));
   if (arr('summary').length) L.push('Что важного:\n' + arr('summary').map(x => `- ${x}`).join('\n'));
   return L.join('\n\n');
 }

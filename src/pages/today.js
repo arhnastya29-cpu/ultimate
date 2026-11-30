@@ -126,6 +126,7 @@ export async function render(root, { navigate }) {
   // Телефон: переписки нет, но есть итоги разбора с Mac
   const chatSum = !chatsOn && moduleOn('chats') ? lastSummary() : null;
   const sumArr = (k) => Array.isArray(chatSum?.result?.[k]) ? chatSum.result[k] : [];
+  const care = (() => { const r = (chatsOn ? lastSummary() : chatSum)?.result; const list = Array.isArray(r?.personal) ? r.personal.filter(x => x.suggest) : []; const hidden = new Set(Array.isArray(s.chatsHidden) ? s.chatsHidden : []); return list.filter(x => !hidden.has(String(x.fact || '').replace(/\s+/g, ' ').trim().toLowerCase()) && !tasks.some(t => !t.done && t.title.toLowerCase().includes(String(x.suggest || '').toLowerCase().slice(0, 20)))).slice(0, 2); })();
   const sumDue = [...sumArr('my_promises'), ...sumArr('requests')].filter(x => /^\d{4}-\d{2}-\d{2}$/.test(String(x.due_date || '')) && x.due_date <= addDays(d, 1));
   const sigSrcName = (id) => sigSources.find(s => s.id === id)?.name || '';
   const ceoOpen = moduleOn('shadow') && ceo ? tasks.filter(x => !x.done && x.personId === ceo.id).sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999')).slice(0, 3) : [];
@@ -230,6 +231,10 @@ export async function render(root, { navigate }) {
           </div>
           <input data-mic class="input" data-checkin-note placeholder="Заметка о самочувствии (необязательно)" value="${esc(checkin?.notes || '')}" style="margin-top:10px" aria-label="Заметка о самочувствии">` : ''}
         </div>` },
+    { id: 'care', title: 'Написать людям', col: 1, html: care.length ? `<div class="card">
+          <div class="section-title"><h2>${icon('heart')} Стоит написать</h2><button type="button" class="link" data-go="chats">из разбора чатов</button></div>
+          <div class="stack tight">${care.map(x => `<div class="row between" style="gap:8px;align-items:flex-start"><div class="main"><div class="small bold">${esc(x.who || x.chat || '')}: ${esc(x.suggest)}</div><div class="tiny muted">${esc(x.fact || '')}</div></div><button type="button" class="btn sm secondary" data-care-task data-title="${esc(`Написать ${x.who || ''}: ${x.suggest}`)}" data-notes="${esc(x.fact || '')}">${icon('check')} В задачу</button></div>`).join('')}</div>
+        </div>` : '' },
     { id: 'links', title: 'Ещё на сегодня', col: 1, html: links.length ? `<div class="card">
           <div class="section-title"><h2>${icon('list')} Ещё на сегодня</h2></div>
           <div class="link-rows">${links.map(l => `<button type="button" class="link-row" data-go="${esc(l.go)}" ${l.params ? `data-params='${esc(JSON.stringify(l.params))}'` : ''}><span class="lr-t">${esc(l.t)}</span>${l.m ? `<span class="lr-m ${esc(l.tone || '')}">${esc(l.m)}</span>` : ''}<span class="lr-chev">›</span></button>`).join('')}</div>
@@ -358,6 +363,7 @@ export async function render(root, { navigate }) {
   bindCustomize(view, 'today', blocks);
 
   // ---------- события ----------
+  on(view, 'click', '[data-care-task]', (e, b) => { const t = addTask({ title: b.dataset.title, notes: b.dataset.notes || '', date: d, tags: ['чаты', 'забота'] }); if (t) toast('Задача на сегодня добавлена'); });
   on(view, 'click', '[data-quote-next]', () => { nextQuoteOfDay(); render(root, { navigate }); });
   on(view, 'keydown', '[data-quote-next]', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); nextQuoteOfDay(); render(root, { navigate }); } });
   on(view, 'click', '[data-action="go-journal"]', () => navigate('journal'));

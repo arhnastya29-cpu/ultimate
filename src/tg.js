@@ -92,6 +92,31 @@ export function stale(ms = 15 * 60 * 1000) { const t = cache?.syncedAt || status
 // Тихая загрузка на Mac (для главной): без сбора, только то, что уже лежит на диске
 export async function autoLoad() { try { if (cache) return cache; if (await base() === null) return null; await refreshStatus(); if (status?.session) await load(); return cache; } catch { return null; } }
 
+// ---------- люди из чатов ↔ карточки «Люди» ----------
+// settings.chatPeople: { chatId: personId } (синхронизируется). Догадка по имени: основа имени карточки или её
+// псевдонимы (people.aliases) совпадают с названием чата; подтверждение — один раз, в разделе Чаты.
+const stem = (name) => { const w = String(name || '').trim().split(/\s+/)[0].toLowerCase().replace(/ё/g, 'е'); return w.length >= 4 ? w.slice(0, w.length >= 6 ? w.length - 2 : w.length - 1) : w; };
+export const chatPeople = () => (db.settings().chatPeople && typeof db.settings().chatPeople === 'object') ? db.settings().chatPeople : {};
+export const personForChat = (chatId) => { const id = chatPeople()[chatId]; return id ? db.get('people', id) || null : null; };
+export function linkChatToPerson(chatId, personId) {
+  const map = { ...chatPeople() };
+  if (personId) map[chatId] = personId; else delete map[chatId];
+  db.setSettings({ chatPeople: map });
+  const chat = chatOf(chatId); const p = personId ? db.get('people', personId) : null;
+  if (p && chat?.name && stem(chat.name) !== stem(p.name)) db.update('people', p.id, { aliases: [...new Set([...(p.aliases || []), chat.name])] });
+  window.dispatchEvent(new Event('ultimate:tg'));
+}
+export function guessPerson(name) {
+  const n = String(name || '').toLowerCase().replace(/ё/g, 'е'); if (!n) return null;
+  const st = stem(n);
+  return db.all('people').find(p => (p.aliases || []).some(a => String(a).toLowerCase().replace(/ё/g, 'е') === n))
+    || db.all('people').find(p => stem(p.name) && (n.startsWith(stem(p.name)) || (st.length >= 3 && String(p.name).toLowerCase().replace(/ё/g, 'е').startsWith(st)))) || null;
+}
+// Чат по названию из ответа модели (модель видит названия чатов из транскрипта)
+export function chatIdByName(name) { const n = String(name || '').toLowerCase().trim(); if (!n) return null; const list = chatList(); return (list.find(c => c.name.toLowerCase() === n) || list.find(c => c.name.toLowerCase().includes(n) || n.includes(c.name.toLowerCase())))?.id || null; }
+// Человек для строки разбора: по связке чата, иначе догадка по имени чата или собеседника
+export function personForRow(x) { const cid = chatIdByName(x?.chat); const p = cid ? personForChat(cid) : null; return p || guessPerson(x?.who) || guessPerson(x?.chat) || null; }
+
 // ---------- выборки ----------
 const p = prefs;
 export const chatList = () => Object.values(cache?.chats || {}).sort((a, b) => String(b.lastAt || '').localeCompare(String(a.lastAt || '')));
@@ -183,6 +208,8 @@ export function analysisPrompt(text, { name = '' } = {}) {
   "my_promises": [{"chat": "чат", "text": "что я обещала сделать", "due": "срок словами или пусто", "due_date": "YYYY-MM-DD, если срок можно вычислить по дате сообщения и сегодняшней дате, иначе пусто"}],
   "their_promises": [{"chat": "чат", "who": "кто", "text": "что обещали мне", "due": "срок или пусто", "due_date": "YYYY-MM-DD или пусто"}],
   "requests": [{"chat": "чат", "who": "кто", "text": "просьба или задача для меня, которая ещё не сделана", "due_date": "YYYY-MM-DD или пусто"}],
+  "feedback": [{"chat": "чат", "who": "кто", "kind": "рекомендация | замечание | похвала", "text": "что человек посоветовал, покритиковал или отметил во мне, моей работе или идее — близко к его словам, 1 фраза"}],
+  "personal": [{"chat": "чат", "who": "кто", "fact": "личное обстоятельство человека: болеет, день рождения, переезд, усталость, важное событие", "suggest": "что сделать мне: например, «спросить, как здоровье», одной фразой"}],
   "summary": ["3–6 коротких пунктов: что важного произошло в чатах"]
 }
 Как различать:
@@ -190,6 +217,8 @@ export function analysisPrompt(text, { name = '' } = {}) {
 - my_promises — то, что Я сама написала, что сделаю («пришлю», «сделаю», «посмотрю»).
 - their_promises — то, что СОБЕСЕДНИК написал, что сделает он («отправлю тебе», «подготовлю»). Это не просьба ко мне и не waiting.
 - requests — то, что просят сделать МЕНЯ («подготовь», «пришли», «можешь…»). Одну и ту же просьбу не дублируй в waiting.
+- feedback — только суждения ДРУГИХ людей обо мне, моей работе, идеях или проекте (советы, критика, похвала); не задачи. Если таких нет — пустой список.
+- personal — только то, что человек сказал о себе и что стоит помнить (здоровье, события, настроение); не выдумывай.
 - due_date: «завтра», «в пятницу», «к понедельнику», «до 15-го» переводи в дату, считая от даты сообщения; если срока нет — пусто.
 Правила: только то, что есть в переписке, ничего не выдумывай; пустые списки оставляй пустыми; пиши по-русски, коротко.
 
