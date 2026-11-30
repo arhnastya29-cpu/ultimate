@@ -86,9 +86,27 @@ function normalizeTasks() {
   return n;
 }
 
+// Дубли областей обучения: стартовый набор мог создаться на двух устройствах до первой синхронизации.
+// Оставляем самую раннюю область с таким именем, переносим на неё материалы, занятия, карточки, карту и привычки.
+export function dedupeLearningAreas() {
+  const areas = [...db.all('learningAreas')].sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+  const keep = new Map(); const remap = new Map();
+  for (const a of areas) {
+    const k = String(a.name || '').trim().toLowerCase();
+    if (!k) continue;
+    if (!keep.has(k)) keep.set(k, a); else remap.set(a.id, keep.get(k).id);
+  }
+  if (!remap.size) return 0;
+  for (const col of ['learningItems', 'studySessions', 'flashcards', 'learnExplore']) for (const r of db.all(col)) if (remap.has(r.areaId)) db.update(col, r.id, { areaId: remap.get(r.areaId) });
+  for (const h of db.all('habits')) if (h.auto?.areaId && remap.has(h.auto.areaId)) db.update('habits', h.id, { auto: { ...h.auto, areaId: remap.get(h.auto.areaId) } });
+  for (const id of remap.keys()) db.remove('learningAreas', id);
+  return remap.size;
+}
+
 export function runMigrations() {
   if (running) return null; running = true;
   try {
+    try { dedupeLearningAreas(); } catch (e) { console.warn('dedupeLearningAreas', e); }
     const hasShadow = db.all('shadowTasks').length || db.all('shadowNotes').length;
     const ceo = hasShadow ? ensureCeoPerson() : ceoPerson();
     const ceoId = ceo?.id || null;
