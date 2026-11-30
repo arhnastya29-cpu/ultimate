@@ -57,7 +57,7 @@ const isNarrow = () => window.innerWidth <= 860;
 
 function isDark() {
   const t = db.settings().theme || 'auto';
-  return t === 'dark' || (t === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  return t === 'dark' || t === 'space' || (t === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
 }
 
 // ---------- видимость разделов ----------
@@ -101,7 +101,7 @@ function renderSidebar(activeId) {
     </nav>
     <div class="foot"><span class="hint"><span class="kbd">⌘K</span> команды</span><button class="theme-toggle" type="button" aria-label="Переключить тему" title="Переключить тему">${icon(isDark() ? 'sun' : 'moon')}</button></div>`;
   sidebar.innerHTML = html;
-  sidebar.querySelector('.theme-toggle').addEventListener('click', () => db.setSettings({ theme: isDark() ? 'light' : 'dark' }));
+  sidebar.querySelector('.theme-toggle').addEventListener('click', () => db.setSettings({ theme: nextTheme(db.settings().theme || 'space') }));
   sidebar.querySelector('[data-more]').addEventListener('click', () => openDrawer(activeId));
   sidebar.querySelectorAll('[data-group]').forEach(b => b.addEventListener('click', () => {
     const g = b.dataset.group; if (g === 'Основное') return;
@@ -126,17 +126,24 @@ function renderHub(page) {
 function openDrawer(activeId) {
   if (document.querySelector('.drawer-backdrop')) return;
   let body = '';
+  const t = new Date().toISOString().slice(0, 10);
+  const badges = (() => { try { return {
+    plan: db.all('tasks').filter(x => !x.done && x.date && x.date <= t).length || '',
+    signals: db.all('signalItems').filter(x => !x.read && !x.dupOf).length || '',
+    chats: (db.get('chatDigests', 'chat_day')?.result?.waiting || []).length || '',
+    kb: db.all('learnTopics').filter(x => x.status === 'new').length || '',
+  }; } catch { return {}; } })();
   for (const g of GROUPS) {
     const items = visiblePages().filter(p => p.group === g); if (!items.length) continue;
     body += `<div class="group">${esc(g)}</div>`;
-    for (const p of items) body += `<a class="nav-item ${p.id === activeId ? 'active' : ''}" href="#/${p.id}">${icon(p.icon)}<span>${esc(p.title)}</span></a>`;
+    for (const p of items) body += `<a class="nav-item ${p.id === activeId ? 'active' : ''}" href="#/${p.id}">${icon(p.icon)}<span>${esc(p.title)}</span>${badges[p.id] ? `<span class="badge">${badges[p.id]}</span>` : ''}</a>`;
   }
   const wrap = el(`<div class="drawer-backdrop">
     <aside class="drawer" role="dialog" aria-label="Разделы">
       <div class="drawer-head"><div class="brand"><span class="logo"></span>ULTIMATE</div><button type="button" class="icon-btn sm" data-close aria-label="Закрыть">${icon('x')}</button></div>
       <nav class="drawer-nav">${body}</nav>
       <div class="drawer-foot">
-        <button type="button" class="btn secondary sm" data-toggle-theme>${icon(isDark() ? 'sun' : 'moon')} ${isDark() ? 'Светлая тема' : 'Тёмная тема'}</button>
+        <button type="button" class="btn secondary sm" data-toggle-theme>Тема: ${esc(THEME_NAMES[db.settings().theme || 'space'] || 'Космос')}</button>
         <span class="tiny faint">${esc(db.settings().name || '')}</span>
       </div>
     </aside></div>`);
@@ -145,7 +152,7 @@ function openDrawer(activeId) {
   document.addEventListener('keydown', onKey);
   wrap.addEventListener('click', (e) => {
     if (e.target === wrap || e.target.closest('[data-close]') || e.target.closest('.nav-item')) close();
-    if (e.target.closest('[data-toggle-theme]')) { db.setSettings({ theme: isDark() ? 'light' : 'dark' }); close(); }
+    if (e.target.closest('[data-toggle-theme]')) { db.setSettings({ theme: nextTheme(db.settings().theme || 'space') }); close(); }
   });
   let x0 = null;
   wrap.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; }, { passive: true });
@@ -170,6 +177,18 @@ function moveIndicator(activeId) {
   ind.style.opacity = '1';
 }
 
+// Телефон: круглая кнопка ☰ в шапке страницы открывает боковое меню (дизайн «Космос»). Страницы перерисовывают
+// себя сами, поэтому кнопка добавляется наблюдателем после любой перерисовки.
+function ensureHeadMenu() {
+  if (!isNarrow()) return;
+  const head = pageRoot.querySelector('.page-head'); if (!head || head.querySelector('.head-menu')) return;
+  let acts = head.querySelector('.actions');
+  if (!acts) { acts = document.createElement('div'); acts.className = 'actions'; head.appendChild(acts); }
+  acts.insertAdjacentHTML('beforeend', `<button type="button" class="head-menu" data-more-menu aria-label="Все разделы">${icon('menu')}</button>`);
+}
+let headMenuTm = null;
+new MutationObserver(() => { clearTimeout(headMenuTm); headMenuTm = setTimeout(ensureHeadMenu, 20); }).observe(pageRoot, { childList: true, subtree: true });
+
 // Заголовок и каркас нужной страницы до загрузки данных — без вспышки «Сегодня».
 function paintSkeleton() {
   const { id } = parseHash();
@@ -186,6 +205,7 @@ async function renderPage(force = false) {
     if (current?.cleanup) { try { current.cleanup(); } catch {} }
     renderSidebar(page.id);
     renderHub(page);
+    ensureHeadMenu();
     document.title = `${page.title} · ULTIMATE`;
     setAiPage(page.id);
     if (page.group === WORK_GROUP) rememberWork(page.id);
@@ -224,6 +244,7 @@ async function renderPage(force = false) {
 document.addEventListener('click', (e) => {
   const ql = e.target.closest('.champ-line[data-quote]');
   if (ql) { nextQuote(); renderPage(true); return; }
+  if (e.target.closest('[data-more-menu]')) { openDrawer(current?.id); return; }
   if (e.target.closest('[data-capture]')) { openCapture({ pageId: current?.id, params: parseHash().params }); return; }
   const en = e.target.closest('[data-enable-module]');
   if (en) { db.setSettings({ modules: { ...(db.settings().modules || {}), [en.dataset.enableModule]: 'on' }, preset: 'custom' }); return; }
@@ -243,13 +264,29 @@ document.addEventListener('click', (e) => {
   if (b && !document.querySelector('#page .blocks[data-page]')) toggleEditMode(b.dataset.customize);
 });
 
+const THEME_NAMES = { space: 'Космос', dark: 'Тёмная', light: 'Светлая', auto: 'Как в системе' };
+const nextTheme = (t) => (t === 'space' ? 'dark' : t === 'dark' ? 'light' : 'space');
 function applyTheme() {
-  const t = db.settings().theme || 'auto';
+  const t = db.settings().theme || 'space';
   const root = document.documentElement;
   if (t === 'auto') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', t);
   root.classList.toggle('sys-light', !window.matchMedia('(prefers-color-scheme: dark)').matches);
   const tb = sidebar.querySelector('.theme-toggle');
   if (tb) tb.innerHTML = icon(isDark() ? 'sun' : 'moon');
+  paintStars(t === 'space');
+}
+// Звёздное поле темы «Космос»: ~140 точек трёх размеров с мерцанием и две туманности (fixed-слой под приложением)
+function paintStars(on) {
+  const box = document.getElementById('stars'); if (!box) return;
+  if (!on) { box.innerHTML = ''; box.hidden = true; return; }
+  if (box.childElementCount) { box.hidden = false; return; }
+  let r = 7; const rnd = () => (r = (r * 16807) % 2147483647) / 2147483647;
+  let html = '<div class="nebula" style="width:420px;height:420px;left:-160px;top:120px;background:radial-gradient(circle, rgba(120,80,255,.28), transparent 65%)"></div><div class="nebula" style="width:380px;height:380px;right:-170px;top:520px;background:radial-gradient(circle, rgba(60,170,255,.2), transparent 65%)"></div>';
+  for (let i = 0; i < 140; i++) {
+    const sz = rnd() < .08 ? 2.6 : rnd() < .35 ? 1.8 : 1.1;
+    html += `<i class="star ${sz > 2 ? 'big' : ''} ${rnd() < .15 ? 'blue' : ''}" style="left:${(rnd() * 100).toFixed(2)}%;top:${(rnd() * 100).toFixed(2)}%;width:${sz}px;height:${sz}px;opacity:${(.35 + rnd() * .6).toFixed(2)};--dur:${(2.5 + rnd() * 4).toFixed(2)}s;--delay:${(rnd() * 4).toFixed(2)}s"></i>`;
+  }
+  box.innerHTML = html; box.hidden = false;
 }
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 window.matchMedia('(max-width: 860px)').addEventListener('change', () => renderPage(true));
@@ -285,6 +322,8 @@ paintSkeleton();
 (async () => {
   await db.ready;
   runMigrations();
+  // Редизайн главной (1.12.2026): один раз сбросить сохранённую раскладку, чтобы применились новые блоки по умолчанию
+  if (db.settings().todayLayoutV !== 2) { const layouts = { ...(db.settings().layouts || {}) }; delete layouts.today; db.setSettings({ layouts, todayLayoutV: 2 }); }
   applyTheme();
   await renderPage(true);
   watchCelebrations();

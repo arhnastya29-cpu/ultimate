@@ -10,9 +10,12 @@ const TYPES = [
   ['task', 'Задача', 'check'],
   ['event', 'Событие', 'calendar'],
   ['note', 'Заметка', 'pen'],
-  ['money', 'Расход / доход', 'wallet'],
+  ['money', 'Расход', 'wallet'],
+  ['promise', 'Обещание', 'users'],
   ['activity', 'Активность', 'activity'],
 ];
+// Подсказки «куда попадёт» и плейсхолдеры по типу (дизайн-пакет: окно «Записать»)
+const TYPE_HINT = { task: ['Что сделать? «!» — важная, «завтра», «в пятницу»', 'Попадёт в План и в «Фокус дня»'], event: ['Встреча завтра в 15:00', 'Появится в Плане'], note: ['Мысль, идея, цитата', 'Сохранится в Заметках'], money: ['450 кофе', 'Добавится в Финансы'], promise: ['Сергею: прислать отчёт в пятницу', 'Попадёт в Люди и Shadow'], activity: ['Выпила 500 мл, пробежка 30 мин', 'Запишется в Здоровье'] };
 const WD = { пн: 0, вт: 1, ср: 2, чт: 3, пт: 4, сб: 5, вс: 6, понедельник: 0, вторник: 1, среда: 2, среду: 2, четверг: 3, пятница: 4, пятницу: 4, суббота: 5, субботу: 5, воскресенье: 6 };
 const RU_MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 let open = false;
@@ -146,6 +149,7 @@ export function openCapture({ pageId = 'today', params = {}, type = null, text =
 
   const wrap = el(`<div class="cap-backdrop" role="dialog" aria-modal="true" aria-label="Записать">
     <div class="cap">
+      <div class="cap-handle" aria-hidden="true"></div>
       <div class="cap-head"><b>Записать</b>${person || project ? `<span class="tag">${esc(person ? person.name : project.name)}</span>` : ''}<button type="button" class="icon-btn sm" data-close aria-label="Закрыть">${icon('x')}</button></div>
       <div class="cap-row">
         <textarea class="cap-input" data-no-mic rows="2" placeholder="Что записать? Например: «Напомни рассказать Сергею про новый мод», «Созвон 15:30», «Кофе 350 ₽»" aria-label="Текст записи"></textarea>
@@ -173,9 +177,10 @@ export function openCapture({ pageId = 'today', params = {}, type = null, text =
   };
   const drawHint = () => {
     const t = effType(); const v = input.value.trim();
-    if (!v) { hint.textContent = curType ? '' : 'тип подбирается по тексту'; return; }
+    input.placeholder = (TYPE_HINT[t] || TYPE_HINT.task)[0];
+    if (!v) { hint.textContent = curType ? (TYPE_HINT[t] || [])[1] || '' : 'тип подбирается по тексту'; return; }
     const sp = parseSpoken(v);
-    if (t === 'task') { const who = person || (sp.personId ? db.get('people', sp.personId) : null); const proj = project || (sp.projectId ? db.get('projects', sp.projectId) : null); hint.textContent = [sp.date ? fmtDate(sp.date) : (ctx.date ? fmtDate(ctx.date) : 'инбокс'), sp.time, sp.priority === 1 ? 'важная' : '', who ? who.name : '', proj ? proj.name : ''].filter(Boolean).join(' · '); }
+    if (t === 'task' || t === 'promise') { const who = person || (sp.personId ? db.get('people', sp.personId) : null); const proj = project || (sp.projectId ? db.get('projects', sp.projectId) : null); hint.textContent = [sp.date ? fmtDate(sp.date) : (ctx.date ? fmtDate(ctx.date) : 'инбокс'), sp.time, sp.priority === 1 ? 'важная' : '', who ? who.name : '', proj ? proj.name : ''].filter(Boolean).join(' · '); }
     else if (t === 'event') { hint.textContent = `${sp.date ? fmtDate(sp.date) : 'сегодня'}${sp.time ? ' · ' + sp.time : ' · без времени'}`; }
     else if (t === 'money') { const m = parseMoney(v); hint.textContent = m ? `${m.income ? 'доход' : 'расход'} ${m.amount} ${db.settings().currency || '₽'}` : 'укажите сумму'; }
     else if (t === 'activity') { const a = guessActivity(v); const n = firstNumber(v); hint.textContent = { water: `вода ${n || 250} мл`, steps: `шаги ${n || 0}`, sleep: `сон ${n || 8} ч`, study: `занятие ${n || 30} мин`, workout: `тренировка ${n || 45} мин` }[a]; }
@@ -186,7 +191,7 @@ export function openCapture({ pageId = 'today', params = {}, type = null, text =
   const drawDetails = () => {
     const t = effType();
     let h = '';
-    if (t === 'task') h = `<div class="form-row">${inp('date', 'Дата', 'date', ctx.date || '')}${inp('time', 'Время', 'time')}${sel('priority', 'Приоритет', [[1, 'Важная'], [2, 'Обычная'], [3, 'Низкая']], 2)}</div>
+    if (t === 'task' || t === 'promise') h = `<div class="form-row">${inp('date', 'Дата', 'date', ctx.date || '')}${inp('time', 'Время', 'time')}${sel('priority', 'Приоритет', [[1, 'Важная'], [2, 'Обычная'], [3, 'Низкая']], 2)}</div>
       <div class="form-row">${sel('personId', 'Человек', [['', '—'], ...people], ctx.personId || '')}${sel('projectId', 'Проект', [['', '—'], ...projects], ctx.projectId || '')}${sel('direction', 'Кто делает', [['mine', 'Я'], ['theirs', 'Другой человек (жду)']], 'mine')}</div>
       <label class="row" style="gap:8px"><input type="checkbox" name="timeless"> Бессрочно, без срока</label>`;
     else if (t === 'event') h = `<div class="form-row">${inp('date', 'Дата', 'date', ctx.date || today())}${inp('time', 'Начало', 'time')}${inp('endTime', 'Конец', 'time')}</div>
@@ -212,13 +217,13 @@ export function openCapture({ pageId = 'today', params = {}, type = null, text =
     if (!raw && t !== 'activity') { input.focus(); return null; }
     const sp = parseSpoken(raw);      // вводные слова, даты словами, важность, люди и проекты
     let result = null;
-    if (t === 'task') {
+    if (t === 'task' || t === 'promise') {
       let s = sp.title;
       let priority = sp.priority; if (s.startsWith('!')) { priority = 1; s = s.slice(1).trim(); }
       let timeless = false; if (/\s+бессрочно$/i.test(s)) { timeless = true; s = s.replace(/\s+бессрочно$/i, ''); }
       const personId = pick('personId', ctx.personId || sp.personId) || null, projectId = pick('projectId', ctx.projectId || sp.projectId) || null;
       const direction = pick('direction', 'mine');
-      const rec = addTask({ title: s, date: pick('timeless', timeless) ? null : (pick('date', ctx.date || sp.date) || null), time: pick('time', sp.time) || '', priority: Number(pick('priority', priority)), personId, projectId, direction, source: personId && ctx.source === 'ceo' ? 'ceo' : personId && direction === 'theirs' ? 'promise' : projectId ? 'project' : personId ? 'promise' : 'manual', timeless: !!pick('timeless', timeless) });
+      const rec = addTask({ title: s, date: pick('timeless', timeless) ? null : (pick('date', ctx.date || sp.date) || null), time: pick('time', sp.time) || '', priority: Number(pick('priority', priority)), personId, projectId, direction, source: t === 'promise' ? 'promise' : personId && ctx.source === 'ceo' ? 'ceo' : personId && direction === 'theirs' ? 'promise' : projectId ? 'project' : personId ? 'promise' : 'manual', timeless: !!pick('timeless', timeless) });
       if (!rec) return null;
       const who = personId ? db.get('people', personId)?.name : '';
       result = { label: `${rec.date ? `Задача на ${fmtDate(rec.date).toLowerCase()}` : rec.timeless ? 'Бессрочная задача' : 'Задача в инбоксе'}${rec.time ? ` в ${rec.time}` : ''}${rec.priority === 1 ? ' · важная' : ''}${who ? ` · ${who}` : ''}`, title: rec.title, undo: () => db.remove('tasks', rec.id) };

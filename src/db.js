@@ -37,8 +37,8 @@ export const COLLECTIONS = [
 
 export const DEFAULT_SETTINGS = {
   name: '',
-  theme: 'dark',           // auto | light | dark — по умолчанию Deep Space
-  themeV: 2,
+  theme: 'space',          // space | dark | light | auto — по умолчанию «Космос» (редизайн 1.12.2026)
+  themeV: 3,
   visionStatement: '',     // текст «картины будущего» на вкладке Визуализация               // версия темы: при смене оформления один раз переключаем на тёмную
   kcalTarget: 2000,
   proteinTarget: 120,
@@ -61,6 +61,7 @@ export const DEFAULT_SETTINGS = {
   aiFab: true,              // плавающая кнопка помощника (только при настроенном ключе)
   ceoPersonId: null,        // человек, которого показывает Shadow (по умолчанию первый type: 'ceo')
   unifyV: 0,                // версия миграции данных (см. migrate.js)
+  todayLayoutV: 0,          // версия раскладки главной (2 — редизайн «Космос»: цитата, событие, фокус, привычки, самочувствие, ссылки)
   // --- сигналы (новости) ---
   signalsProxy: 'auto',     // как загружать ленты: auto | local | direct | шаблон адреса с {url}
   signalsFocus: '',         // что важно в сводке: «продукт, AI, рынок…»
@@ -174,7 +175,7 @@ class Store {
     if (raw.settings && typeof raw.settings === 'object') this._settings = { ...DEFAULT_SETTINGS, ...raw.settings };
     // Однократная миграция на Deep Space: старые настройки могли хранить светлую/авто тему.
     if ((raw.settings || {}).themeV !== DEFAULT_SETTINGS.themeV) {
-      this._settings = { ...this._settings, theme: 'dark', themeV: DEFAULT_SETTINGS.themeV };
+      this._settings = { ...this._settings, theme: 'space', themeV: DEFAULT_SETTINGS.themeV };
       this._persist('settings');
     }
     return this;

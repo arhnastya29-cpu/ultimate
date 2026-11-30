@@ -4,7 +4,7 @@
 // Карточки модулей показываются только если модуль используется.
 import { db } from '../db.js';
 import { composeBlocks, bindCustomize } from '../blocks.js';
-import { greetingFor, dailyQuote, quoteHtml, cheer, habitCheer } from '../motivation.js';
+import { greetingFor, dailyQuote, quoteHtml, cheer, habitCheer, ceoPool } from '../motivation.js';
 import { openCapture } from '../capture.js';
 import { aiReady, askOnce, aiProvider } from '../ai.js';
 import { whoopOn, recoveryClass, recoveryWord, whoopUsed } from '../whoop.js';
@@ -21,10 +21,29 @@ let habitsEdit = false;  // режим правки привычек (крест
 let checkinOpen = false; // раскрыт ли полный чек-ин
 let adviceBusy = false;  // идёт запрос совета дня
 const ADVICE_KEY = 'ultimate_advice';
+// Цитата дня: из заметок с пометкой «цитата» (motivation.ceoPool), пока их нет — встроенные примеры. Тап — следующая.
+const QUOTE_KEY = 'ultimate_quote_i';
+const BUILTIN_QUOTES = [
+  ['Не потому мы не решаемся, что трудно; трудно, потому что не решаемся.', 'Сенека'],
+  ['Делай, что можешь, с тем, что имеешь, там, где ты есть.', 'Теодор Рузвельт'],
+  ['Путь в тысячу ли начинается с первого шага.', 'Лао-цзы'],
+  ['Мы — то, что делаем постоянно. Совершенство — не действие, а привычка.', 'Аристотель'],
+];
+function quoteOfDay() {
+  const pool = ceoPool().map(q => [q.text, q.ceo ? 'CEO' : 'из заметок']);
+  const list = pool.length ? pool : BUILTIN_QUOTES;
+  let i = 0; try { i = Number(localStorage.getItem(QUOTE_KEY)); } catch {}
+  if (!Number.isFinite(i)) i = 0;
+  const base = new Date().getDate();
+  const idx = ((base + i) % list.length + list.length) % list.length;
+  return { text: list[idx][0], author: list[idx][1], idx: idx + 1, total: list.length, custom: pool.length > 0 };
+}
+function nextQuoteOfDay() { try { localStorage.setItem(QUOTE_KEY, String((Number(localStorage.getItem(QUOTE_KEY)) || 0) + 1)); } catch {} }
 function loadAdvice(d) { try { const a = JSON.parse(localStorage.getItem(ADVICE_KEY) || 'null'); return a && a.date === d ? a : null; } catch { return null; } }
 function saveAdvice(d, text) { try { localStorage.setItem(ADVICE_KEY, JSON.stringify({ date: d, text, at: Date.now() })); } catch {} }
 
 const dayWord = (n) => plural(n, 'день', 'дня', 'дней');
+const greetChampion = () => { const g = greetingFor(); return /,/.test(g) ? g : `${g}, чемпион`; };
 const minWord = (n) => plural(n, 'минуту', 'минуты', 'минут');
 
 // Разбор быстрого ввода: «! купить билеты завтра» → важная задача на завтра
@@ -162,7 +181,22 @@ export async function render(root, { navigate }) {
   })();
 
   // ---------- блоки (порядок/видимость настраиваются через меню «•••») ----------
+  const q = quoteOfDay();
+  const links = [
+    overdue.total ? { t: 'Требует внимания', m: `просрочено ${overdue.total}`, tone: 'bad', go: 'plan', params: { tab: 'all' } } : deadlines.length ? { t: 'Ближайшие дедлайны', m: `${deadlines.length}`, tone: 'warn', go: 'plan', params: { tab: 'all' } } : null,
+    moduleOn('chats') && (chatsOn ? waitAll.length : sumArr('waiting').length) ? { t: 'Чаты', m: `ждут ответа ${chatsOn ? waitAll.length : sumArr('waiting').length}`, tone: 'warn', go: 'chats', params: { tab: 'waiting' } } : null,
+    sigSources.length ? { t: 'Сигналы', m: sigUnread.length ? `${sigUnread.length} ${plural(sigUnread.length, 'новая', 'новые', 'новых')}` : 'сводка', tone: sigHot ? 'acc' : '', go: 'signals', params: { tab: sigDigest && !sigUnread.length ? 'digest' : 'feed' } } : null,
+    moduleOn('health') && whoopOn(d)?.recovery != null ? { t: 'Здоровье', m: `recovery ${Math.round(whoopOn(d).recovery)}%`, tone: recoveryClass(whoopOn(d).recovery) === 'good' ? 'good' : recoveryClass(whoopOn(d).recovery) === 'bad' ? 'bad' : 'warn', go: 'health' } : moduleOn('health') ? { t: 'Здоровье', m: '', tone: '', go: 'health' } : null,
+    moduleOn('journal') ? { t: 'Вечерняя рефлексия', m: journal ? 'записано' : evening ? 'пора' : '', tone: journal ? 'good' : evening ? 'acc' : '', go: 'journal' } : null,
+    moduleOn('kb') && db.all('learnTopics').some(x => x.status === 'new') ? { t: 'Тема дня', m: db.all('learnTopics').filter(x => x.status === 'new').sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0].title.slice(0, 26), tone: 'acc', go: 'kb', params: { tab: 'learning' } } : null,
+  ].filter(Boolean);
   const blocks = [
+    { id: 'quote', title: 'Цитата дня', col: 1, html: `<div class="card quote-card" data-quote-next role="button" tabindex="0" aria-label="Следующая цитата">
+          <div class="qmark" aria-hidden="true">“</div>
+          <div class="qlabel">Цитата дня</div>
+          <div class="qtext">${esc(q.text)}</div>
+          <div class="qfoot"><div class="grow ellipsis">— ${esc(q.author)}</div><div class="qidx">${q.custom ? 'из заметок' : 'пример'} · ${q.idx} / ${q.total}</div></div>
+        </div>` },
     { id: 'next', title: 'Следующее событие', col: 1, html: `<div class="card next-card" data-block="next">${nextHtml}</div>` },
     { id: 'focus', title: 'Фокус дня', col: 1, html: `<div class="card focus-card">
           <div class="section-title"><h2>${icon('target')} Фокус дня</h2><span class="tiny muted">${manualFocus ? 'выбрано вручную' : focus.length ? 'по приоритету · ★ чтобы выбрать свои' : ''}</span></div>
@@ -196,7 +230,11 @@ export async function render(root, { navigate }) {
           </div>
           <input data-mic class="input" data-checkin-note placeholder="Заметка о самочувствии (необязательно)" value="${esc(checkin?.notes || '')}" style="margin-top:10px" aria-label="Заметка о самочувствии">` : ''}
         </div>` },
-    { id: 'whoop', title: 'WHOOP', col: 1, html: (() => { const w = whoopOn(d); if (!w || (w.recovery == null && w.sleepHours == null)) return ''; return `<div class="card">
+    { id: 'links', title: 'Ещё на сегодня', col: 1, html: links.length ? `<div class="card">
+          <div class="section-title"><h2>${icon('list')} Ещё на сегодня</h2></div>
+          <div class="link-rows">${links.map(l => `<button type="button" class="link-row" data-go="${esc(l.go)}" ${l.params ? `data-params='${esc(JSON.stringify(l.params))}'` : ''}><span class="lr-t">${esc(l.t)}</span>${l.m ? `<span class="lr-m ${esc(l.tone || '')}">${esc(l.m)}</span>` : ''}<span class="lr-chev">›</span></button>`).join('')}</div>
+        </div>` : '' },
+    { id: 'whoop', title: 'WHOOP', col: 1, hidden: true, html: (() => { const w = whoopOn(d); if (!w || (w.recovery == null && w.sleepHours == null)) return ''; return `<div class="card">
           <div class="section-title"><h2>${icon('activity')} WHOOP</h2><button type="button" class="link" data-go="sleep">подробнее</button></div>
           <div class="row wrap" style="gap:16px">
             ${w.recovery != null ? `<div><div class="label">Recovery</div><div class="value ${recoveryClass(w.recovery)}" style="font-size:22px">${Math.round(w.recovery)}%</div><div class="tiny muted">${recoveryWord(w.recovery)}</div></div>` : ''}
@@ -206,18 +244,18 @@ export async function render(root, { navigate }) {
             ${w.strain != null ? `<div><div class="label">Нагрузка</div><div class="value" style="font-size:22px">${fmtNum(w.strain, 1)}</div></div>` : ''}
           </div>
         </div>`; })() },
-    { id: 'advice', title: 'Совет помощника', col: 2, html: aiReady() ? (() => { const a = loadAdvice(d); return `<div class="card advice-card">
+    { id: 'advice', hidden: true, title: 'Совет помощника', col: 2, html: aiReady() ? (() => { const a = loadAdvice(d); return `<div class="card advice-card">
           <div class="section-title"><h2>${icon('zap')} Совет на сегодня</h2><span class="row tiny muted" style="gap:8px">${aiProvider() === 'ollama' ? 'локальная модель' : 'Claude'}${a ? `<button type="button" class="link" data-advice-refresh>обновить</button>` : ''}</span></div>
           ${a ? `<div class="small advice-text">${esc(a.text)}</div>` : adviceBusy ? '<div class="small muted">Думаю над вашими данными…</div>' : `<div class="empty-row"><span>Помощник посмотрит задачи, события и самочувствие и предложит, с чего начать.</span><button type="button" class="btn sm" data-advice-refresh>${icon('zap')} Получить совет</button></div>`}
         </div>`; })() : '' },
-    { id: 'signals', title: 'Сигналы', col: 2, html: sigSources.length ? `<div class="card">
+    { id: 'signals', hidden: true, title: 'Сигналы', col: 2, html: sigSources.length ? `<div class="card">
           <div class="section-title"><h2>${icon('rss')} Сигналы</h2><button type="button" class="link" data-go="signals" data-params='{"tab":"${sigDigest ? 'digest' : 'feed'}"}'>${sigDigest ? 'сводка' : sigUnread.length ? `${sigUnread.length} ${plural(sigUnread.length, 'новая', 'новые', 'новых')}` : 'открыть'}</button></div>
           ${sigDigest && sigMain.length ? `<div class="tiny muted" style="margin-bottom:4px">Главное за день</div><ul class="sg-today-main">${sigMain.map(l => `<li>${esc(l)}</li>`).join('')}</ul>${sigUnread.length ? `<div class="tiny muted" style="margin-top:6px">непрочитано ${sigUnread.length}${sigHot ? ` · важных ${sigHot}` : ''}</div>` : ''}`
             : sigDigest ? `<div class="small" style="white-space:pre-wrap;line-height:1.5">${esc(sigDigest.text.replace(/\*\*/g, '').split('\n').map(l => l.trim().replace(/^[-•*]\s+/, '· ')).filter(Boolean).slice(0, 4).join('\n'))}</div>`
             : sigTop.length ? `<div class="sg-today-list">${sigTop.map(i => `<div class="sg-today-item"><span class="sg-src">${esc(sigSrcName(i.sourceId))}</span><span class="ellipsis">${esc(titleOf(i))}</span></div>`).join('')}</div>${sigUnread.length > 3 ? `<div class="tiny muted" style="margin-top:6px">и ещё ${sigUnread.length - 3}</div>` : ''}`
             : '<div class="small muted">Новых записей нет</div>'}
         </div>` : '' },
-    { id: 'chats', title: 'Чаты', col: 2, html: chatSum && (sumArr('waiting').length || sumDue.length || sumArr('summary').length) ? `<div class="card">
+    { id: 'chats', hidden: true, title: 'Чаты', col: 2, html: chatSum && (sumArr('waiting').length || sumDue.length || sumArr('summary').length) ? `<div class="card">
           <div class="section-title"><h2>${icon('send')} Чаты</h2><button type="button" class="link" data-go="chats">${sumArr('waiting').length ? `ждут ответа ${sumArr('waiting').length}` : 'разбор'}</button></div>
           ${sumArr('waiting').length ? `<div class="tg-today-list">${sumArr('waiting').slice(0, 4).map(w => `<div class="row between"><span class="ellipsis"><b>${esc(w.who || w.chat || '')}</b> <span class="muted">${esc(String(w.ask || '').slice(0, 70))}</span></span></div>`).join('')}</div>` : ''}
           ${sumDue.length ? `<div class="tiny warn" style="margin-top:8px">Со сроком до завтра: ${esc(sumDue.slice(0, 3).map(x => x.text).join('; '))}</div>` : ''}
@@ -229,7 +267,7 @@ export async function render(root, { navigate }) {
           ${waitAll.length - waitVip.length ? `<div class="tiny muted" style="margin-top:${waitVip.length ? 8 : 0}px">${waitVip.length ? 'Ещё ждут' : 'Ждут ответа'}: ${esc(waitAll.filter(w => !(w.priority > 0)).slice(0, 4).map(w => w.chat.name).join(', '))}${waitAll.length - waitVip.length > 4 ? ` и ещё ${waitAll.length - waitVip.length - 4}` : ''}</div>` : ''}
           ${quiet.length ? `<div class="tiny muted" style="margin-top:8px">Давно не общались: ${quiet.slice(0, 3).map(q => `${chatLink(q.chat) ? `<a href="${esc(chatLink(q.chat))}" target="_blank" rel="noopener" data-stop>${esc(q.chat.name)}</a>` : esc(q.chat.name)} (${q.days} ${dayWord(q.days)})`).join(', ')}</div>` : ''}
         </div>` : '' },
-    { id: 'attention', title: 'Требует внимания', col: 2, html: (deadlines.length || overdue.total) ? `<div class="card">
+    { id: 'attention', hidden: true, title: 'Требует внимания', col: 2, html: (deadlines.length || overdue.total) ? `<div class="card">
           <div class="section-title"><h2>${icon('clock')} Требует внимания</h2>${overdue.total ? `<span class="pill bad">просрочено ${overdue.total}</span>` : ''}</div>
           ${overdue.tasks.length ? `<div class="tiny bad" style="margin-bottom:8px">${icon('clock')} Просрочено задач: ${overdue.tasks.length} · <button type="button" class="link" data-go="plan" data-params='{"tab":"all"}'>разобрать</button></div>` : ''}
           ${overdue.waiting.length ? `<div class="tiny warn" style="margin-bottom:8px">${icon('clock')} Просрочено ожиданий от других: ${overdue.waiting.length}</div>` : ''}
@@ -249,15 +287,15 @@ export async function render(root, { navigate }) {
             <div class="row between wrap" style="gap:8px"><span class="tiny faint">${journal ? 'сохранено' : ''}</span><button class="btn sm" type="submit">${icon('check')} Сохранить</button></div>
           </form>
         </div>` : '' },
-    { id: 'schedule', title: 'Расписание на сегодня', col: 2, html: eventsToday.length > 1 ? `<div class="card">
+    { id: 'schedule', hidden: true, title: 'Расписание на сегодня', col: 2, html: eventsToday.length > 1 ? `<div class="card">
           <div class="section-title"><h2>${icon('clock')} Сегодня по часам</h2><button type="button" class="link" data-go="plan" data-params='{"tab":"week"}'>календарь</button></div>
           <div class="list">${eventsToday.map(ev => `<div class="list-item" style="padding:7px 0;${ev.time && ev.time < nowHM() && (!ev.end || ev.end < nowHM()) ? 'opacity:.55' : ''}"><span class="mono tiny" style="min-width:44px">${esc(ev.time || '—')}</span><div class="main"><div class="title small">${esc(ev.title)}</div>${ev.place ? `<div class="sub">${esc(ev.place)}</div>` : ''}</div></div>`).join('')}</div>
         </div>` : '' },
-    { id: 'shadow', title: 'Shadow: задачи с CEO', col: 2, html: ceoOpen.length ? `<div class="card">
+    { id: 'shadow', hidden: true, title: 'Shadow: задачи с CEO', col: 2, html: ceoOpen.length ? `<div class="card">
           <div class="section-title"><h2>${icon('briefcase')} Shadow</h2><button type="button" class="link" data-go="shadow">открыть</button></div>
           <div class="list">${ceoOpen.map(x => `<div class="list-item" style="padding:7px 0">${checkBtn(false, `data-task="${esc(x.id)}" aria-label="Выполнено"`)}<div class="main" data-task-open="${esc(x.id)}" style="cursor:pointer"><div class="title small">${esc(x.title)}</div>${x.direction === 'theirs' ? '<div class="sub">жду от него</div>' : ''}</div>${x.date ? `<span class="tiny ${x.date < d ? 'bad' : 'muted'}">${esc(fmtDate(x.date))}</span>` : ''}</div>`).join('')}</div>
         </div>` : '' },
-    { id: 'projects', title: 'Проекты', col: 2, html: projects.length ? `<div class="card">
+    { id: 'projects', hidden: true, title: 'Проекты', col: 2, html: projects.length ? `<div class="card">
           <div class="section-title"><h2>${icon('layers')} Проекты</h2><button type="button" class="link" data-go="projects">все</button></div>
           <div class="stack tight">${projects.map(p => { const pct = projectProgress(p); return `<div class="proj-mini" data-go="projects" data-params='${esc(JSON.stringify({ id: p.id }))}' role="link" tabindex="0">
             <div class="row between"><span class="bold small ellipsis">${esc(p.name)}</span><span class="tiny mono muted">${pct}%</span></div>
@@ -265,11 +303,11 @@ export async function render(root, { navigate }) {
             ${p.nextStep ? `<div class="tiny muted ellipsis" style="margin-top:4px">${icon('zap')} ${esc(p.nextStep)}</div>` : ''}
           </div>`; }).join('')}</div>
         </div>` : '' },
-    { id: 'goals', title: 'Цели', col: 2, html: nearGoals.length ? `<div class="card">
+    { id: 'goals', hidden: true, title: 'Цели', col: 2, html: nearGoals.length ? `<div class="card">
           <div class="section-title"><h2>${icon('target')} Цели</h2><button type="button" class="link" data-go="plan" data-params='{"tab":"goals"}'>все</button></div>
           <div class="stack tight">${nearGoals.map(g => { const p = goalProgress(g); const left = g.deadline ? daysBetween(d, g.deadline) : null; return `<div><div class="row between"><div class="bold small ellipsis">${esc(g.title)}</div><div class="tiny ${left != null && left < 0 ? 'bad' : 'muted'}">${left == null ? '' : left < 0 ? `просрочено на ${-left} ${dayWord(-left)} · ` : left === 0 ? 'сегодня · ' : `${left} ${dayWord(left)} · `}${p}%</div></div>${progressBar(p, 100, 'thin')}</div>`; }).join('')}</div>
         </div>` : '' },
-    { id: 'nutrition', title: 'Питание', col: 2, html: nutritionUsed ? `<div class="card">
+    { id: 'nutrition', hidden: true, title: 'Питание', col: 2, html: nutritionUsed ? `<div class="card">
           <div class="section-title"><h2>${icon('utensils')} Питание</h2><button type="button" class="link" data-go="nutrition">добавить</button></div>
           <div class="row wrap" style="gap:12px">
             <div><div class="label">Калории</div><div class="value" style="font-size:20px">${fmtNum(kcal)}<small>/ ${s.kcalTarget}</small></div></div>
@@ -277,13 +315,13 @@ export async function render(root, { navigate }) {
             <div class="grow"><div class="label">Вода</div><div class="row" style="gap:6px"><span class="value" style="font-size:20px">${fmtNum(water)}<small>/ ${s.waterTarget}</small></span><button type="button" class="btn secondary sm" data-water="250">+250</button><button type="button" class="btn secondary sm" data-water="500">+500</button></div></div>
           </div>
         </div>` : '' },
-    { id: 'workouts', title: 'Тренировка', col: 2, html: workoutsUsed ? `<div class="card">
+    { id: 'workouts', hidden: true, title: 'Тренировка', col: 2, html: workoutsUsed ? `<div class="card">
           <div class="section-title"><h2>${icon('dumbbell')} Тренировка</h2><button type="button" class="link" data-go="workouts">${wToday.length ? 'открыть' : 'записать'}</button></div>
           ${wToday.length ? wToday.map(w => `<div class="row between"><div><div class="bold small">${esc(w.title || 'Тренировка')}</div><div class="tiny muted">${esc(WTYPE[w.type] || w.type)} · ${fmtMinutes(w.durationMin)}</div></div><span class="pill good">${icon('check')} сегодня</span></div>`).join('')
             : `<div class="row between"><div class="small muted">${lastW ? `Последняя: ${esc(lastW.title || WTYPE[lastW.type] || lastW.type)} · ${esc(fmtDate(lastW.date))}` : 'Ещё нет тренировок'}</div><span class="pill">${wWeek} на неделе</span></div>`}
         </div>` : '' },
-    { id: 'topic', title: 'Тема дня', col: 2, html: (() => { const t = db.all('learnTopics').filter(x => x.status === 'new').sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0]; return t ? `<div class="lt-today" data-lt-today><div class="section-title" style="margin-bottom:6px"><h2>${icon('brain')} Тема дня</h2><button type="button" class="link" data-go="kb" data-params='{"tab":"learning"}'>все темы</button></div>${topicCard(t, { compact: true })}</div>` : ''; })() },
-    { id: 'learning', title: 'Обучение', col: 2, html: learningUsed ? `<div class="card">
+    { id: 'topic', hidden: true, title: 'Тема дня', col: 2, html: (() => { const t = db.all('learnTopics').filter(x => x.status === 'new').sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0]; return t ? `<div class="lt-today" data-lt-today><div class="section-title" style="margin-bottom:6px"><h2>${icon('brain')} Тема дня</h2><button type="button" class="link" data-go="kb" data-params='{"tab":"learning"}'>все темы</button></div>${topicCard(t, { compact: true })}</div>` : ''; })() },
+    { id: 'learning', hidden: true, title: 'Обучение', col: 2, html: learningUsed ? `<div class="card">
           <div class="section-title"><h2>${icon('brain')} Обучение</h2><button type="button" class="link" data-go="learning">открыть</button></div>
           <div class="stack tight small">
             <div class="row between"><span class="muted">За неделю</span><span class="mono">${fmtMinutes(studyMin)} / ${fmtMinutes(s.learningWeeklyMinutes)}</span></div>
@@ -291,11 +329,11 @@ export async function render(root, { navigate }) {
             ${activeItems.map(i => `<div class="row between"><span class="ellipsis">${icon('book')} ${esc(i.title)}</span><span class="tiny muted">${i.progress || 0}%</span></div>`).join('')}
           </div>
         </div>` : '' },
-    { id: 'health', title: 'Лекарства', col: 2, html: healthUsed ? `<div class="card">
+    { id: 'health', hidden: true, title: 'Лекарства', col: 2, html: healthUsed ? `<div class="card">
           <div class="section-title"><h2>${icon('pill')} Лекарства</h2><button type="button" class="link" data-go="health">открыть</button></div>
           <div class="row between"><span class="small muted">Принято сегодня</span><span class="pill ${medsTaken === medSlots.length ? 'good' : ''}">${medsTaken}/${medSlots.length}</span></div>
         </div>` : '' },
-    { id: 'finance', title: 'Финансы', col: 2, html: financeUsed ? `<div class="card">
+    { id: 'finance', hidden: true, title: 'Финансы', col: 2, html: financeUsed ? `<div class="card">
           <div class="section-title"><h2>${icon('wallet')} Финансы</h2><button type="button" class="link" data-go="finance">добавить</button></div>
           <div class="row between"><div><div class="label">Сегодня</div><div class="value" style="font-size:20px">${fmtMoney(spentToday, s.currency)}</div></div><div style="text-align:right"><div class="label">За месяц</div><div class="value" style="font-size:20px">${fmtMoney(spentMonth, s.currency)}</div></div></div>
         </div>` : '' },
@@ -305,7 +343,7 @@ export async function render(root, { navigate }) {
     <div class="page-head">
       <div>
         <div class="eyebrow">${esc(fmtDateLong(d))}</div>
-        <h1>${esc(greetingFor())}</h1>
+        <h1>${esc(greetChampion())}</h1>
         ${quoteHtml(dailyQuote(), esc)}
         ${status}
       </div>
@@ -320,6 +358,8 @@ export async function render(root, { navigate }) {
   bindCustomize(view, 'today', blocks);
 
   // ---------- события ----------
+  on(view, 'click', '[data-quote-next]', () => { nextQuoteOfDay(); render(root, { navigate }); });
+  on(view, 'keydown', '[data-quote-next]', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); nextQuoteOfDay(); render(root, { navigate }); } });
   on(view, 'click', '[data-action="go-journal"]', () => navigate('journal'));
   import('./learn-topics.js').then(m => { const box = view.querySelector('[data-lt-today]'); if (box) m.bindTopics(box, () => render(root, { navigate })); });
   on(view, 'click', '[data-advice-refresh]', async () => {

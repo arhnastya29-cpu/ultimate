@@ -180,7 +180,7 @@ export async function render(root) {
       <form class="card form" id="sform">
         <h3>Профиль и нормы</h3>
         ${field({ name: 'name', label: 'Имя', value: s.name, placeholder: 'Как к вам обращаться' })}
-        ${field({ name: 'theme', label: 'Тема', type: 'select', value: s.theme, options: [['auto', 'Как в системе'], ['light', 'Светлая'], ['dark', 'Тёмная']] })}
+        ${field({ name: 'theme', label: 'Тема', type: 'select', value: s.theme, options: [['space', 'Космос'], ['dark', 'Тёмная'], ['light', 'Светлая'], ['auto', 'Как в системе']] })}
         <div class="divider"></div>
         <div class="label caps">Питание (в день)</div>
         ${formRow(
