@@ -107,6 +107,41 @@ export async function stop() {
 }
 export function discard() { stopPolling(); st = fresh(); emit(); }
 
+// ---------- готовая запись файлом (Диктофон iOS работает и с выключенным экраном) ----------
+const MAX_FILE = 25 * 1024 * 1024;   // ≈ 40 минут m4a; длиннее — просить разделить в Диктофоне
+function audioSeconds(file) {
+  return new Promise((resolve) => {
+    try {
+      const a = document.createElement('audio'); const url = URL.createObjectURL(file);
+      const done = (v) => { URL.revokeObjectURL(url); resolve(v); };
+      a.preload = 'metadata'; a.onloadedmetadata = () => done(isFinite(a.duration) ? Math.round(a.duration) : null); a.onerror = () => done(null); a.src = url;
+      setTimeout(() => done(null), 4000);
+    } catch { resolve(null); }
+  });
+}
+export async function uploadFile(file, { onProgress } = {}) {
+  if (st.active || st.stopping) throw new Error('Сначала остановите текущую запись');
+  if (!vaultId()) throw new Error('Включите синхронизацию в Настройках: запись уходит в то же облако, под тем же паролем');
+  if (!file || !file.size) throw new Error('Файл пустой');
+  if (file.size > MAX_FILE) throw new Error('Файл больше 25 МБ (примерно 40 минут). Разделите запись в Диктофоне на части и загрузите по очереди');
+  stopPolling();
+  const seconds = await audioSeconds(file);
+  st = { ...fresh(), sessionId: uid(), startedAt: new Date().toISOString(), seconds: seconds || 0, mime: file.type || 'audio/mp4', uploading: true };
+  logUpsert({ sessionId: st.sessionId, startedAt: st.startedAt, stoppedAt: st.startedAt, seconds: seconds || 0, file: file.name });
+  try { localStorage.setItem(LAST_KEY, JSON.stringify({ sessionId: st.sessionId, startedAt: st.startedAt })); } catch {}
+  emit();
+  try {
+    onProgress?.('Шифрую файл…');
+    const enc = await encryptBytes(new Uint8Array(await file.arrayBuffer()));
+    onProgress?.('Отправляю на компьютер…');
+    await supa('voice_chunks', { method: 'POST', body: { id: `${st.sessionId}-0`, vault_id: vaultId(), session_id: st.sessionId, seq: 0, kind: 'audio', mime: st.mime, seconds: seconds || null, blob: enc }, prefer: 'return=minimal' });
+    await supa('voice_chunks', { method: 'POST', body: { id: `${st.sessionId}-1`, vault_id: vaultId(), session_id: st.sessionId, seq: 1, kind: 'stop' }, prefer: 'return=minimal' });
+    st.sent = 1; st.uploading = false; emit();
+    startPolling(st.sessionId);
+    return st;
+  } catch (e) { st.uploading = false; st.error = 'Не удалось отправить файл: ' + (e.message || e); emit(); throw e; }
+}
+
 // ---------- статус от воркера ----------
 function startPolling(sessionId) {
   stopPolling();

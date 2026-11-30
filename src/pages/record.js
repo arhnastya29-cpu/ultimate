@@ -25,10 +25,11 @@ function view() {
     <div class="card rec-main" data-block="rec-main" data-block-title="Запись">
       <button type="button" class="rec-btn ${live ? 'on' : ''}" data-action="rec-toggle" ${st.stopping ? 'disabled' : ''} aria-label="${live ? 'Остановить' : 'Начать запись'}"><span class="rec-dot"></span></button>
       <div class="rec-timer">${live || st.sessionId ? mmss(st.seconds || Math.round((s?.seconds || 0))) : '00:00'}</div>
-      <div class="small muted">${st.stopping ? 'Отправляю последние куски…' : st.active ? `Слушаю · отправлено ${st.sent}${st.queued ? `, в очереди ${st.queued}` : ''}` : st.sessionId ? 'Запись остановлена' : 'Нажмите, чтобы начать. Телефон можно положить на стол; экран должен оставаться включённым.'}</div>
+      <div class="small muted">${st.uploading ? 'Загружаю файл…' : st.stopping ? 'Отправляю последние куски…' : st.active ? `Слушаю · отправлено ${st.sent}${st.queued ? `, в очереди ${st.queued}` : ''}` : st.sessionId ? (st.sent && !s ? 'Файл отправлен, жду компьютер' : 'Запись остановлена') : 'Нажмите, чтобы начать. Телефон можно положить на стол; экран должен оставаться включённым.'}</div>
       ${st.error ? `<div class="small bad">${esc(st.error)}</div>` : ''}
       ${worker}
       ${!live && st.sessionId ? `<div class="row wrap" style="gap:8px;margin-top:8px;justify-content:center"><button type="button" class="btn sm secondary" data-action="rec-new">${icon('plus')} Новая запись</button></div>` : ''}
+      ${!live ? `<div class="rec-upload"><label class="btn sm secondary" style="cursor:pointer">${icon('upload')} Загрузить запись из Диктофона<input type="file" accept="audio/*,.m4a,.mp3,.wav,.ogg,.webm" data-rec-file hidden ${st.uploading ? 'disabled' : ''}></label><div class="tiny muted" style="margin-top:6px">Если экран телефона должен быть выключен: запишите разговор в «Диктофоне», затем откройте файл здесь через «Поделиться» или выберите его. Компьютер разберёт его так же, как живую запись.</div>${st.uploading ? `<div class="tiny accent" style="margin-top:4px">${esc(uploadNote || 'Отправляю…')}</div>` : ''}</div>` : ''}
       ${!st.sessionId ? '<div class="tiny faint" style="margin-top:8px">Собеседники должны знать, что разговор записывается.</div>' : ''}
     </div>
     ${s?.summary ? `<div class="card" data-block="rec-summary" data-block-title="Итог">
@@ -55,6 +56,7 @@ function view() {
 // ---------- история записей ----------
 // Итоги пишет компьютер в заметки (тип meeting, теги «голос» и «запись», заголовок с 🎙) — они синхронизируются.
 // Сессии без заметки берём из журнала этого устройства и показываем «итог ещё не пришёл» с проверкой статуса.
+let uploadNote = '';
 const histOpen = new Set();
 const histStatus = new Map();   // sessionId → статус из облака (по кнопке «Проверить»)
 const isVoiceNote = (n) => (n.tags || []).includes('голос') || /^🎙/.test(n.title || '') || n.link?.kind === 'voice';
@@ -125,6 +127,12 @@ export async function render(root, { params }) {
     rerender();
   });
   on(root, 'click', '[data-action="rec-new"]', () => { V.discard(); rerender(); });
+  on(root, 'change', '[data-rec-file]', async (e, el) => {
+    const f = el.files?.[0]; if (!f) return;
+    try { if (V.state().sessionId && !V.state().active) V.discard(); await V.uploadFile(f, { onProgress: (t) => { uploadNote = t; rerender(); } }); uploadNote = ''; toast('Файл отправлен, компьютер разбирает запись'); }
+    catch (err) { uploadNote = ''; toast(String(err.message || err), 6000); }
+    rerender();
+  });
   on(root, 'click', '[data-action="rec-copy"]', async () => { try { await navigator.clipboard.writeText(V.state().status?.transcript || ''); toast('Скопировано'); } catch { toast('Не удалось скопировать'); } });
   on(root, 'click', '[data-action="rec-open"]', async (e, el) => { const t = db.get('tasks', el.dataset.id); if (!t) return; const m = await import('./task-modal.js'); m.openTaskModal(t); });
   on(root, 'click', '[data-action="rh-toggle"]', (e, el) => { const id = el.dataset.id; histOpen.has(id) ? histOpen.delete(id) : histOpen.add(id); rerender(); });
