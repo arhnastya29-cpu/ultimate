@@ -40,9 +40,9 @@ function phoneView() {
       <div class="section-title"><h2>${icon('users')} ${esc(g.chatName || 'Группа')}</h2><span class="tiny muted">разобрано ${ago(g.at)}</span></div>
       <div class="tg-sec">
         ${arr('decisions').length ? `<h4>Решили</h4><ul class="tg-summary">${arr('decisions').map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
-        ${arr('owners').length ? `<h4>Кто что взял</h4>${arr('owners').map(x => `<div class="tg-row"><div class="main"><div><b>${esc(x.who || '')}</b> — ${esc(x.what || '')}</div>${x.due || x.due_date ? `<div class="tiny muted">${dueLabel(x)}</div>` : ''}</div><button type="button" class="btn sm secondary" data-action="tg-task" data-title="${esc(`${x.who || ''}: ${x.what || ''}`)}" data-notes="${esc(`Группа ${g.chatName || ''}`)}" data-date="${esc(isoDay(x.due_date))}" data-direction="theirs">${icon('check')} Задача</button></div>`).join('')}` : ''}
+        ${arr('owners').length ? `<h4>Кто что взял</h4>${arr('owners').map(x => `<div class="tg-row"><div class="main"><div><b>${esc(x.who || '')}</b> — ${esc(x.what || '')}</div>${x.due || x.due_date ? `<div class="tiny muted">${dueLabel(x)}</div>` : ''}</div>${existingTask(`${x.who || ''}: ${x.what || ''}`) ? doneChip(existingTask(`${x.who || ''}: ${x.what || ''}`)) : `<button type="button" class="btn sm secondary" data-action="tg-task" data-title="${esc(`${x.who || ''}: ${x.what || ''}`)}" data-notes="${esc(`Группа ${g.chatName || ''}`)}" data-date="${esc(isoDay(x.due_date))}" data-direction="theirs">${icon('check')} Задача</button>`}</div>`).join('')}` : ''}
         ${arr('open').length ? `<h4>Открытые вопросы</h4><ul class="tg-summary">${arr('open').map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
-        ${arr('for_me').length ? `<h4>Касается меня</h4>${arr('for_me').map(x => `<div class="tg-row"><div class="main">${esc(x)}</div><button type="button" class="btn sm secondary" data-action="tg-task" data-title="${esc(x)}" data-notes="${esc(`Группа ${g.chatName || ''}`)}">${icon('check')} В задачу</button></div>`).join('')}` : ''}
+        ${arr('for_me').length ? `<h4>Касается меня</h4>${arr('for_me').map(x => `<div class="tg-row"><div class="main">${esc(x)}</div>${existingTask(x) ? doneChip(existingTask(x)) : `<button type="button" class="btn sm secondary" data-action="tg-task" data-title="${esc(x)}" data-notes="${esc(`Группа ${g.chatName || ''}`)}">${icon('check')} В задачу</button>`}</div>`).join('')}` : ''}
         ${arr('summary').length ? `<h4>О чём говорили</h4><ul class="tg-summary">${arr('summary').map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
       </div></div>`; }).join('')}</div>`);
   return parts.join('');
@@ -134,19 +134,29 @@ function reviewView() {
 }
 const hoursLabel = (h) => ({ 12: '12 часов', 24: 'сутки', 48: '2 дня', 168: 'неделю' }[Number(h)] || `${h} ч`);
 
+// Задача с таким названием уже есть и не закрыта → кнопка показывает «в задачах» (переживает перерисовки, защищает от дублей)
+const norm = (t) => String(t || '').replace(/\s+/g, ' ').trim().toLowerCase();
+const existingTask = (title) => db.all('tasks').find(t => !t.done && norm(t.title) === norm(title)) || null;
+// «✕ не важно»: строка разбора скрывается на всех устройствах (settings.chatsHidden — нормализованные тексты, до 400)
+const hiddenSet = () => new Set(Array.isArray(db.settings().chatsHidden) ? db.settings().chatsHidden : []);
+const isHidden = (text) => hiddenSet().has(norm(text));
+const hideRow = (text) => { const list = [...hiddenSet()]; list.push(norm(text)); db.setSettings({ chatsHidden: [...new Set(list)].slice(-400) }); };
+const hideBtn = (text) => `<button type="button" class="icon-btn sm tg-hide" data-action="tg-hide" data-key="${esc(text)}" aria-label="Не важно, скрыть" title="Не важно: скрыть эту строку">${icon('x')}</button>`;
+const doneChip = (t) => `<a class="chip xs active good" href="#/plan?tab=all" title="Открыть в Плане">${icon('check')} ${t.date ? 'в Плане' : 'в задачах'}</a>`;
 const dueLabel = (x) => { const d = isoDay(x.due_date); return d ? `<span class="${d < today() ? 'bad' : d === today() ? 'warn' : 'accent'}">${esc(fmtDate(d))}</span>${x.due ? ` (${esc(x.due)})` : ''}` : x.due ? esc(x.due) : ''; };
 function renderResult(r) {
   if (!r || typeof r !== 'object') return '<div class="small muted">Разбор не удался — попробуйте ещё раз.</div>';
-  const arr = (k) => Array.isArray(r[k]) ? r[k] : [];
-  const row = (main, sub, btn) => `<div class="tg-row"><div class="main"><div>${main}</div>${sub ? `<div class="tiny muted">${sub}</div>` : ''}</div>${btn || ''}</div>`;
-  const taskBtn = (title, notes, x = {}, extra = '') => `<button type="button" class="btn sm secondary" data-action="tg-task" data-title="${esc(title)}" data-notes="${esc(notes || '')}" data-date="${esc(isoDay(x.due_date))}" ${extra}>${icon('check')} ${isoDay(x.due_date) ? 'В План' : 'В задачу'}</button>`;
+  const hid = hiddenSet();
+  const arr = (k) => (Array.isArray(r[k]) ? r[k] : []).filter(x => !hid.has(norm(x.ask || x.text || (typeof x === 'string' ? x : ''))));
+  const row = (main, sub, btn, key = '') => `<div class="tg-row"><div class="main"><div>${main}</div>${sub ? `<div class="tiny muted">${sub}</div>` : ''}</div><span class="row" style="gap:6px;flex-shrink:0">${btn || ''}${key ? hideBtn(key) : ''}</span></div>`;
+  const taskBtn = (title, notes, x = {}, extra = '') => { const ex = existingTask(title); return ex ? doneChip(ex) : `<button type="button" class="btn sm secondary" data-action="tg-task" data-title="${esc(title)}" data-notes="${esc(notes || '')}" data-date="${esc(isoDay(x.due_date))}" ${extra}>${icon('check')} ${isoDay(x.due_date) ? 'В План' : 'В задачу'}</button>`; };
   const sec = [];
-  if (arr('waiting').length) sec.push(`<h4>Ждут ответа</h4>${arr('waiting').map(x => row(esc(x.ask || ''), `${esc(x.who || '')} · ${esc(x.chat || '')}`, taskBtn(`Ответить ${x.who || ''}: ${x.ask || ''}`, `Чат: ${x.chat || ''}`))).join('')}`);
+  if (arr('waiting').length) sec.push(`<h4>Ждут ответа</h4>${arr('waiting').map(x => row(esc(x.ask || ''), `${esc(x.who || '')} · ${esc(x.chat || '')}`, taskBtn(`Ответить ${x.who || ''}: ${x.ask || ''}`, `Чат: ${x.chat || ''}`), x.ask || '')).join('')}`);
   const withDue = arr('my_promises').filter(x => isoDay(x.due_date));
-  if (arr('my_promises').length) sec.push(`<h4>Я обещала${withDue.length > 1 ? ` <button type="button" class="link" style="text-transform:none;letter-spacing:0;font-weight:500" data-action="tg-plan-all">все со сроком в План (${withDue.length})</button>` : ''}</h4>${arr('my_promises').map(x => row(esc(x.text || ''), `${esc(x.chat || '')}${x.due || x.due_date ? ` · ${dueLabel(x)}` : ''}`, taskBtn(x.text || '', `Обещание в чате ${x.chat || ''}${x.due ? `, срок: ${x.due}` : ''}`, x, 'data-source="promise"'))).join('')}`);
-  if (arr('their_promises').length) sec.push(`<h4>Мне обещали</h4>${arr('their_promises').map(x => row(esc(x.text || ''), `${esc(x.who || '')} · ${esc(x.chat || '')}${x.due || x.due_date ? ` · ${dueLabel(x)}` : ''}`, taskBtn(`${x.who || 'Собеседник'}: ${x.text || ''}`, `Обещали в чате ${x.chat || ''}${x.due ? `, срок: ${x.due}` : ''}`, x, 'data-direction="theirs"'))).join('')}`);
-  if (arr('requests').length) sec.push(`<h4>Просьбы и задачи</h4>${arr('requests').map(x => row(esc(x.text || ''), `${esc(x.who || '')} · ${esc(x.chat || '')}${x.due_date ? ` · ${dueLabel(x)}` : ''}`, taskBtn(x.text || '', `Просьба от ${x.who || ''} в чате ${x.chat || ''}`, x))).join('')}`);
-  if (arr('summary').length) sec.push(`<h4>Что важного</h4><ul class="tg-summary">${arr('summary').map(x => `<li>${esc(typeof x === 'string' ? x : JSON.stringify(x))}</li>`).join('')}</ul>`);
+  if (arr('my_promises').length) sec.push(`<h4>Я обещала${withDue.length > 1 ? ` <button type="button" class="link" style="text-transform:none;letter-spacing:0;font-weight:500" data-action="tg-plan-all">все со сроком в План (${withDue.length})</button>` : ''}</h4>${arr('my_promises').map(x => row(esc(x.text || ''), `${esc(x.chat || '')}${x.due || x.due_date ? ` · ${dueLabel(x)}` : ''}`, taskBtn(x.text || '', `Обещание в чате ${x.chat || ''}${x.due ? `, срок: ${x.due}` : ''}`, x, 'data-source="promise"'), x.text || '')).join('')}`);
+  if (arr('their_promises').length) sec.push(`<h4>Мне обещали</h4>${arr('their_promises').map(x => row(esc(x.text || ''), `${esc(x.who || '')} · ${esc(x.chat || '')}${x.due || x.due_date ? ` · ${dueLabel(x)}` : ''}`, taskBtn(`${x.who || 'Собеседник'}: ${x.text || ''}`, `Обещали в чате ${x.chat || ''}${x.due ? `, срок: ${x.due}` : ''}`, x, 'data-direction="theirs"'), x.text || '')).join('')}`);
+  if (arr('requests').length) sec.push(`<h4>Просьбы и задачи</h4>${arr('requests').map(x => row(esc(x.text || ''), `${esc(x.who || '')} · ${esc(x.chat || '')}${x.due_date ? ` · ${dueLabel(x)}` : ''}`, taskBtn(x.text || '', `Просьба от ${x.who || ''} в чате ${x.chat || ''}`, x), x.text || '')).join('')}`);
+  if (arr('summary').length) sec.push(`<h4>Что важного</h4><ul class="tg-summary">${arr('summary').map(x => { const t = typeof x === 'string' ? x : JSON.stringify(x); return `<li><span>${esc(t)}</span> ${hideBtn(t)}</li>`; }).join('')}</ul>`);
   return sec.length ? `<div class="tg-sec">${sec.join('')}</div>` : '<div class="small muted">Ничего важного: никто не ждёт, обещаний и просьб нет.</div>';
 }
 
@@ -159,9 +169,9 @@ function groupsView() {
       <div class="section-title"><h2>${icon('users')} ${esc(c.name)}</h2><span class="tiny muted">${n} ${plural(n, 'сообщение', 'сообщения', 'сообщений')} · ${ago(c.lastAt)}</span></div>
       ${groupBusy === c.id ? '<div class="small muted">Читаю группу…</div>' : r ? `<div class="tg-sec">
         ${arr('decisions').length ? `<h4>Решили</h4><ul class="tg-summary">${arr('decisions').map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
-        ${arr('owners').length ? `<h4>Кто что взял</h4>${arr('owners').map(x => `<div class="tg-row"><div class="main"><div><b>${esc(x.who || '')}</b> — ${esc(x.what || '')}</div>${x.due || x.due_date ? `<div class="tiny muted">${dueLabel(x)}</div>` : ''}</div><button type="button" class="btn sm secondary" data-action="tg-task" data-title="${esc(`${x.who || ''}: ${x.what || ''}`)}" data-notes="${esc(`Группа ${c.name}`)}" data-date="${esc(isoDay(x.due_date))}" data-direction="theirs" data-chat="${esc(c.id)}">${icon('check')} Задача</button></div>`).join('')}` : ''}
+        ${arr('owners').length ? `<h4>Кто что взял</h4>${arr('owners').map(x => `<div class="tg-row"><div class="main"><div><b>${esc(x.who || '')}</b> — ${esc(x.what || '')}</div>${x.due || x.due_date ? `<div class="tiny muted">${dueLabel(x)}</div>` : ''}</div>${existingTask(`${x.who || ''}: ${x.what || ''}`) ? doneChip(existingTask(`${x.who || ''}: ${x.what || ''}`)) : `<button type="button" class="btn sm secondary" data-action="tg-task" data-title="${esc(`${x.who || ''}: ${x.what || ''}`)}" data-notes="${esc(`Группа ${c.name}`)}" data-date="${esc(isoDay(x.due_date))}" data-direction="theirs" data-chat="${esc(c.id)}">${icon('check')} Задача</button>`}</div>`).join('')}` : ''}
         ${arr('open').length ? `<h4>Открытые вопросы</h4><ul class="tg-summary">${arr('open').map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
-        ${arr('for_me').length ? `<h4>Касается меня</h4>${arr('for_me').map(x => `<div class="tg-row"><div class="main">${esc(x)}</div><button type="button" class="btn sm secondary" data-action="tg-task" data-title="${esc(x)}" data-notes="${esc(`Группа ${c.name}`)}" data-chat="${esc(c.id)}">${icon('check')} В задачу</button></div>`).join('')}` : ''}
+        ${arr('for_me').length ? `<h4>Касается меня</h4>${arr('for_me').map(x => `<div class="tg-row"><div class="main">${esc(x)}</div>${existingTask(x) ? doneChip(existingTask(x)) : `<button type="button" class="btn sm secondary" data-action="tg-task" data-title="${esc(x)}" data-notes="${esc(`Группа ${c.name}`)}" data-chat="${esc(c.id)}">${icon('check')} В задачу</button>`}</div>`).join('')}` : ''}
         ${arr('summary').length ? `<h4>О чём говорили</h4><ul class="tg-summary">${arr('summary').map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
         ${!arr('decisions').length && !arr('owners').length && !arr('open').length && !arr('for_me').length && !arr('summary').length ? '<div class="small muted">Ничего существенного.</div>' : ''}
         <div class="tiny faint" style="margin-top:8px">разобрано ${ago(g.at)}</div></div>` : `<div class="small muted">Что решили, кто что взял на себя, какие вопросы открыты и что касается вас.</div>`}
@@ -238,15 +248,17 @@ export async function render(root, { params, navigate }) {
   on(root, 'click', '[data-action="tg-draft"]', (e, el) => draft(el.dataset.id));
   on(root, 'click', '[data-action="tg-copy"]', async (e, el) => { const t = drafts[el.dataset.id]; if (!t) return; try { await navigator.clipboard.writeText(t); toast('Скопировано — вставьте в Telegram'); } catch { toast('Не удалось скопировать'); } });
   on(root, 'click', '[data-action="tg-dismiss"]', (e, el) => { tg.dismiss(el.dataset.id, el.dataset.msg); toast('Прочитано — напомню, когда напишут снова'); rerender(); });
+  on(root, 'click', '[data-action="tg-hide"]', (e, el) => { hideRow(el.dataset.key); toast('Скрыто'); });
   on(root, 'click', '[data-action="tg-undismiss"]', () => { tg.setPrefs({ dismissed: {} }); rerender(); });
   on(root, 'click', '[data-action="tg-prio"]', (e, el) => { const v = Number(el.dataset.v); const cur = tg.priorityOf(el.dataset.id); tg.setPriority(el.dataset.id, cur === v ? 0 : v); toast(cur === v ? 'Обычный чат' : v > 0 ? 'Важный человек' : 'Не важно — напоминать не буду'); rerender(); });
   on(root, 'change', '[data-tg-quiet]', (e, el) => { tg.setPrefs({ quietDays: Number(el.value) || 7 }); rerender(); });
   on(root, 'click', '[data-action="tg-note"]', () => { const s = tg.lastSummary(); if (!s) return; addNote({ type: 'note', title: `Разбор чатов ${fmtDate(s.date)}`, body: summaryText(s.result), tags: ['чаты'], date: s.date }); toast('Записано в заметки'); });
   on(root, 'click', '[data-action="tg-task"]', (e, el) => {
+    const ex = existingTask(el.dataset.title); if (ex) { toast(ex.date ? 'Уже в Плане' : 'Уже в задачах'); rerender(); return; }
     const chat = el.dataset.chat ? tg.chatOf(el.dataset.chat) : null;
     const t = addTask({ title: el.dataset.title, notes: el.dataset.notes || '', date: isoDay(el.dataset.date) || null, source: el.dataset.source || 'manual', direction: el.dataset.direction || 'mine', tags: ['чаты'],
       link: chat ? { kind: 'tg', chat: chat.id, name: chat.name, msg: Number(el.dataset.msg) || null, url: tg.chatLink(chat, Number(el.dataset.msg) || null) } : null });
-    if (t) { toast(t.date ? `Задача в Плане на ${fmtDate(t.date)}` : 'Задача добавлена в инбокс'); el.disabled = true; el.textContent = 'Добавлено'; }
+    if (t) { toast(t.date ? `Задача в Плане на ${fmtDate(t.date)}` : 'Задача добавлена в инбокс'); el.outerHTML = doneChip(t); }
   });
   on(root, 'click', '[data-action="tg-plan-all"]', () => {
     const s = tg.lastSummary(); const list = (Array.isArray(s?.result?.my_promises) ? s.result.my_promises : []).filter(x => isoDay(x.due_date) && x.text);

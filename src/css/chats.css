@@ -44,3 +44,8 @@
 .tg-thread.tg-full { border-left: 0; padding-left: 0; gap: 6px; max-height: 70vh; overflow: auto; }
 .tg-thread.tg-full .tg-msg.is-me { color: var(--fg); background: color-mix(in srgb, var(--accent) 8%, transparent); border-radius: 10px; padding: 4px 8px; }
 .tg-row .main b { font-weight: 600; }
+
+.tg-hide { width: 30px; height: 30px; color: var(--mute); }
+.tg-hide:hover { color: var(--bad); border-color: var(--bad); }
+.tg-summary li { display: flex; gap: 6px; align-items: flex-start; justify-content: space-between; }
+.tg-summary li .tg-hide { flex-shrink: 0; }
