@@ -5,17 +5,19 @@
 import { db } from './db.js';
 import { esc, icon, el, toast, today, addDays, fmtDate } from './ui.js';
 import { addTask, addNote, addTransaction, addWater, addSteps, setSleepHours, ceoPerson, NOTE_TYPES } from './model.js';
+import { aiReady as aiReadyNow } from './ai.js';
 
 const TYPES = [
   ['task', 'Задача', 'check'],
   ['event', 'Событие', 'calendar'],
   ['note', 'Заметка', 'pen'],
+  ['voice', 'Голос + разбор', 'play'],
   ['money', 'Расход', 'wallet'],
   ['promise', 'Обещание', 'users'],
   ['activity', 'Активность', 'activity'],
 ];
 // Подсказки «куда попадёт» и плейсхолдеры по типу (дизайн-пакет: окно «Записать»)
-const TYPE_HINT = { task: ['Что сделать? «!» — важная, «завтра», «в пятницу»', 'Попадёт в План и в «Фокус дня»'], event: ['Встреча завтра в 15:00', 'Появится в Плане'], note: ['Мысль, идея, цитата', 'Сохранится в Заметках'], money: ['450 кофе', 'Добавится в Финансы'], promise: ['Сергею: прислать отчёт в пятницу', 'Попадёт в Люди и Shadow'], activity: ['Выпила 500 мл, пробежка 30 мин', 'Запишется в Здоровье'] };
+const TYPE_HINT = { voice: ['Надиктуйте или напишите всё подряд: мысли, договорённости, что сделать', 'Сохранится в Заметках; модель сделает итог и вытащит задачи, как в «Записи»'], task: ['Что сделать? «!» — важная, «завтра», «в пятницу»', 'Попадёт в План и в «Фокус дня»'], event: ['Встреча завтра в 15:00', 'Появится в Плане'], note: ['Мысль, идея, цитата', 'Сохранится в Заметках'], money: ['450 кофе', 'Добавится в Финансы'], promise: ['Сергею: прислать отчёт в пятницу', 'Попадёт в Люди и Shadow'], activity: ['Выпила 500 мл, пробежка 30 мин', 'Запишется в Здоровье'] };
 const WD = { пн: 0, вт: 1, ср: 2, чт: 3, пт: 4, сб: 5, вс: 6, понедельник: 0, вторник: 1, среда: 2, среду: 2, четверг: 3, пятница: 4, пятницу: 4, суббота: 5, субботу: 5, воскресенье: 6 };
 const RU_MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 let open = false;
@@ -184,6 +186,7 @@ export function openCapture({ pageId = 'today', params = {}, type = null, text =
     else if (t === 'event') { hint.textContent = `${sp.date ? fmtDate(sp.date) : 'сегодня'}${sp.time ? ' · ' + sp.time : ' · без времени'}`; }
     else if (t === 'money') { const m = parseMoney(v); hint.textContent = m ? `${m.income ? 'доход' : 'расход'} ${m.amount} ${db.settings().currency || '₽'}` : 'укажите сумму'; }
     else if (t === 'activity') { const a = guessActivity(v); const n = firstNumber(v); hint.textContent = { water: `вода ${n || 250} мл`, steps: `шаги ${n || 0}`, sleep: `сон ${n || 8} ч`, study: `занятие ${n || 30} мин`, workout: `тренировка ${n || 45} мин` }[a]; }
+    else if (t === 'voice') hint.textContent = TYPE_HINT.voice[1];
     else hint.textContent = NOTE_TYPES[detEl.querySelector('[name=noteType]')?.value || ctx.noteType] || 'заметка';
   };
   const sel = (name, label, options, value) => `<label class="field"><span>${esc(label)}</span><select name="${name}">${options.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(value ?? '') ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
@@ -231,6 +234,15 @@ export function openCapture({ pageId = 'today', params = {}, type = null, text =
       const s = sp.title;
       const rec = db.add('events', { title: s || 'Событие', date: pick('date', sp.date || ctx.date || today()), time: pick('time', sp.time) || '', endTime: pick('endTime', '') || '', place: pick('place', '') || '', kind: pick('kind', 'meeting'), personId: pick('personId', ctx.personId || sp.personId) || null, repeat: pick('repeat', 'none'), until: '', notes: '' });
       result = { label: `Событие ${fmtDate(rec.date).toLowerCase()}${rec.time ? ` в ${rec.time}` : ''}`, title: rec.title, undo: () => db.remove('events', rec.id) };
+    } else if (t === 'voice') {
+      const title = raw.split('\n')[0].replace(/\s+/g, ' ').trim().slice(0, 80) || 'Голосовая заметка';
+      const rec = addNote({ type: 'note', title, body: raw, rawText: raw, tags: ['голос', 'разбор'], date: today(), aiPending: true });
+      if (!rec) return null;
+      import('./note-ai.js').then(async (m) => {
+        try { const r = await m.reviewNote(rec.id); if (r) toast(r.tasks.length ? `Разобрано: ${r.tasks.length} ${r.tasks.length === 1 ? 'задача' : r.tasks.length < 5 ? 'задачи' : 'задач'}` : 'Разобрано: итог записан в заметку'); }
+        catch (e) { toast('Разобрать не удалось: ' + (e.message || e), 4000); }
+      });
+      result = { label: aiReadyNow() ? 'Заметка сохранена, модель разбирает…' : 'Заметка сохранена, разберётся на Mac', title, undo: () => db.remove('notes', rec.id) };
     } else if (t === 'note') {
       const text = sp.title || raw;
       const lines = text.split('\n'); const title = lines[0].slice(0, 120); const body = lines.length > 1 ? lines.slice(1).join('\n').trim() : (lines[0].length > 120 ? text : '');
@@ -278,7 +290,7 @@ export function openCapture({ pageId = 'today', params = {}, type = null, text =
       const V = await import('./voice.js');
       resEl.hidden = true; voiceEl.hidden = false; voiceEl.textContent = 'Говорите. Нажмите микрофон ещё раз, чтобы закончить — текст придёт с компьютера';
       micBtn.classList.add('rec');
-      await V.dictateInto(input, micBtn, { onDone: () => { voiceEl.hidden = true; const heard = input.value.trim(); if (!heard) return; const sp = parseSpoken(heard); curType = sp.type; drawTypes(); drawDetails(); if (vprefs().auto) { const r = save({ keepOpen: true }); if (r) showResult(r, heard); } else input.focus(); } });
+      await V.dictateInto(input, micBtn, { onDone: () => { voiceEl.hidden = true; const heard = input.value.trim(); if (!heard) return; if (curType !== 'voice') { const sp = parseSpoken(heard); curType = sp.type; drawTypes(); drawDetails(); } if (vprefs().auto) { const r = save({ keepOpen: true }); if (r) showResult(r, heard); } else input.focus(); } });
       if (!micBtn.classList.contains('rec') && !micBtn.classList.contains('wait')) voiceEl.hidden = true;
       return;
     }
@@ -295,7 +307,7 @@ export function openCapture({ pageId = 'today', params = {}, type = null, text =
       if (!heard) { if (!voiceEl.textContent.includes('услышала')) voiceEl.hidden = true; return; }
       lastHeard = heard; voiceEl.hidden = true;
       if (!vprefs().auto) { const sp = parseSpoken(heard); curType = sp.type; drawTypes(); drawHint(); input.focus(); return; }
-      const sp = parseSpoken(heard); curType = sp.type; drawTypes(); drawDetails();
+      if (curType !== 'voice') { const sp = parseSpoken(heard); curType = sp.type; drawTypes(); drawDetails(); }
       const r = save({ keepOpen: true });
       if (r) showResult(r, heard); else input.focus();
     };
@@ -315,7 +327,7 @@ export function openCapture({ pageId = 'today', params = {}, type = null, text =
     if (e.target.closest('[data-mic]')) return;
   });
   input.addEventListener('input', () => { if (!curType) drawTypes(); else drawHint(); });
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(); } });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && effType() !== 'voice') { e.preventDefault(); save(); } });
   detEl.addEventListener('change', drawHint);
   document.getElementById('modals').appendChild(wrap);
   drawTypes(); drawDetails();

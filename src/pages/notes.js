@@ -190,6 +190,7 @@ function noteCard(n, { showSource = true } = {}) {
         ${src ? `<span class="tag">${icon(src[1])} ${esc(src[0])}</span>` : ''}
         ${n.kind === 'quote' && fromSource(n) ? `<span class="tag">${esc(KINDS.quote)}</span>` : ''}
         ${n.pinned ? `<span class="tag" title="Закреплено">${icon('star')}</span>` : ''}
+        ${n.aiPending ? '<span class="pill warn" title="Модель разберёт заметку на Mac">ждёт разбора</span>' : n.aiReviewedAt ? `<span class="pill good" title="Итог и задачи сделаны моделью">${icon('zap')} разобрано${n.aiTasks ? ` · ${n.aiTasks}` : ''}</span>` : ''}
         ${n.quote ? `<span class="tag accent">${icon('zap')} в посланиях</span>` : ''}
       </div>
       <span class="row" style="gap:6px;flex-shrink:0">

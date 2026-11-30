@@ -215,6 +215,17 @@ h2, h3, h4 { font-family: var(--font-body); font-weight: 700; }
   .hub-seg a.active { background: var(--ink); color: var(--bg); box-shadow: none; }
 }
 
+/* --- Телефон: ничего не шире экрана (иначе iOS уменьшает масштаб всей страницы) --- */
+@media (max-width: 860px) {
+  html, body { overflow-x: hidden; max-width: 100vw; }
+  #main, #page, .blocks, .blocks > .stack, .block, .block > .card, .grid-2, .person-grid, .kb-layout { max-width: 100%; min-width: 0; }
+  .blocks.blocks-cols { grid-template-columns: minmax(0, 1fr); }
+  .grid-2, .person-grid { grid-template-columns: minmax(0, 1fr); }
+  .card, .list-item, .ncard, .tg-row { overflow-wrap: anywhere; min-width: 0; }
+  .card > * { max-width: 100%; }
+  pre, code { white-space: pre-wrap; overflow-wrap: anywhere; }
+}
+
 /* --- Боковое меню --- */
 .drawer { width: 82%; max-width: 360px; background: var(--drawer-bg, var(--bg)); border-right: 1px solid var(--line); transition: transform .32s var(--ease); box-shadow: none; padding: calc(16px + env(safe-area-inset-top, 0px)) 12px calc(14px + env(safe-area-inset-bottom, 0px)); }
 .drawer-backdrop { transition: background .22s; }

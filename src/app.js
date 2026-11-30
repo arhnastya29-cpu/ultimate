@@ -330,6 +330,7 @@ paintSkeleton();
   initSync();
   import('./whoop.js').then(m => m.autoSync()).catch(() => {});
   if (moduleState('chats') !== 'off') import('./tg-ai.js').then(m => m.startChatsWatch()).catch(() => {});   // на Mac: подгрузка переписки и авторазбор
+  import('./note-ai.js').then(m => m.startNotesWatch()).catch(() => {});   // разбор ждущих заметок там, где есть модель
   if (moduleState('kb') !== 'off') import('./learn-ai.js').then(m => m.scheduleTopicsRun()).catch(() => {});   // темы для разбора раз в день (Mac)
   if (moduleState('signals') !== 'off' && db.all('signalSources').length) import('./signals-ai.js').then(m => { m.scheduleMorningRun(); m.startSignalsWatch(); }).catch(() => {});
   initAiPanel();
