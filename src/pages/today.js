@@ -10,6 +10,7 @@ import { aiReady, askOnce, aiProvider } from '../ai.js';
 import { whoopOn, recoveryClass, recoveryWord, whoopUsed } from '../whoop.js';
 import { tgData, waitingForMe, quietContacts, chatLink, lastSummary } from '../tg.js';
 import { cleanDigest, titleOf } from '../signals.js';
+import { topicCard } from './learn-topics.js';
 import { esc, icon, today, addDays, fmtDate, fmtDateLong, fmtMinutes, fmtNum, fmtMoney, progressBar, checkBtn, on, toast, weekDays, lastNDays, sum, monthKey, plural, daysBetween, clamp, pageMenu, statLine } from '../ui.js';
 import { agendaOn, nextEvent, upcomingDeadlines, overdueItems, isMine, toggleTask, addTask, habitStatus, habitScheduled, setHabitCount, checkinOn, sleepOn, setCheckin, setSleepHours, addWater, projectProgress, goalProgress, moduleOn, ceoPerson, personName, nowHM } from '../model.js';
 
@@ -281,6 +282,7 @@ export async function render(root, { navigate }) {
           ${wToday.length ? wToday.map(w => `<div class="row between"><div><div class="bold small">${esc(w.title || 'Тренировка')}</div><div class="tiny muted">${esc(WTYPE[w.type] || w.type)} · ${fmtMinutes(w.durationMin)}</div></div><span class="pill good">${icon('check')} сегодня</span></div>`).join('')
             : `<div class="row between"><div class="small muted">${lastW ? `Последняя: ${esc(lastW.title || WTYPE[lastW.type] || lastW.type)} · ${esc(fmtDate(lastW.date))}` : 'Ещё нет тренировок'}</div><span class="pill">${wWeek} на неделе</span></div>`}
         </div>` : '' },
+    { id: 'topic', title: 'Тема дня', col: 2, html: (() => { const t = db.all('learnTopics').filter(x => x.status === 'new').sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0]; return t ? `<div class="lt-today" data-lt-today><div class="section-title" style="margin-bottom:6px"><h2>${icon('brain')} Тема дня</h2><button type="button" class="link" data-go="kb" data-params='{"tab":"learning"}'>все темы</button></div>${topicCard(t, { compact: true })}</div>` : ''; })() },
     { id: 'learning', title: 'Обучение', col: 2, html: learningUsed ? `<div class="card">
           <div class="section-title"><h2>${icon('brain')} Обучение</h2><button type="button" class="link" data-go="learning">открыть</button></div>
           <div class="stack tight small">
@@ -319,6 +321,7 @@ export async function render(root, { navigate }) {
 
   // ---------- события ----------
   on(view, 'click', '[data-action="go-journal"]', () => navigate('journal'));
+  import('./learn-topics.js').then(m => { const box = view.querySelector('[data-lt-today]'); if (box) m.bindTopics(box, () => render(root, { navigate })); });
   on(view, 'click', '[data-advice-refresh]', async () => {
     if (adviceBusy) return;
     adviceBusy = true; render(root, { navigate });

@@ -32,6 +32,7 @@ export const COLLECTIONS = [
   'signalSources', 'signalItems', 'signalDigests',
   'whoopDays',
   'chatDigests',
+  'learnTopics',
 ];
 
 export const DEFAULT_SETTINGS = {
@@ -74,6 +75,10 @@ export const DEFAULT_SETTINGS = {
   // --- чаты: итоги разбора (без переписки) в базе, чтобы видеть их на телефоне ---
   chatsSyncSummary: true,   // хранить результат разбора в базе (синхронизируется); сама переписка остаётся на Mac
   chatsAutoReview: true,    // на Mac разбирать переписку самой после каждого сбора
+  // --- темы для разбора (База знаний → Обучение): модель на Mac предлагает темы и статьи по областям обучения ---
+  learnAutoTopics: true,    // подбирать новые темы раз в день самой
+  learnTopicsPerDay: 3,     // сколько тем за раз
+  learnInterests: '',       // что ещё интересно, своими словами
   // --- исследования (База знаний → раздел «Исследования») ---
   researchInterests: '',    // что интересно: модель подбирает исследования по этому описанию
   researchDismissed: [],    // id подсказок OpenAlex, отмеченных «не интересно»

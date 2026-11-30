@@ -59,3 +59,18 @@ details.kb-filter > summary svg { width: 14px; height: 14px; }
 /* Вкладка «Обучение» внутри базы знаний */
 .kb-learn { margin-top: 14px; }
 .kb-learn .page-head { margin-bottom: 10px; }
+
+/* Темы для разбора */
+.lt-wrap { margin-top: 14px; display: flex; flex-direction: column; gap: 12px; }
+.lt-card.is-skip { opacity: .55; }
+.lt-card.is-done { border-left: 3px solid var(--good); }
+.lt-title { background: none; border: 0; padding: 0; margin-top: 6px; font: inherit; font-weight: 600; font-size: 15px; color: var(--fg); text-align: left; cursor: pointer; }
+.lt-title:hover { color: var(--accent); }
+.lt-why { color: var(--fg-2); margin-top: 4px; display: flex; gap: 6px; align-items: flex-start; }
+.lt-why svg { width: 14px; height: 14px; flex-shrink: 0; margin-top: 2px; color: var(--accent); }
+.lt-gist { margin-top: 8px; line-height: 1.55; white-space: pre-wrap; }
+.lt-q { margin: 4px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.5; }
+.lt-links { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+.lt-link a { font-size: 13.5px; }
+.lt-link a svg { width: 13px; height: 13px; vertical-align: -2px; }
+.lt-today .lt-card { margin: 0; }

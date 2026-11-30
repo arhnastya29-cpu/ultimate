@@ -4,6 +4,7 @@ import { db } from '../db.js';
 import { esc, icon, modal, field, formRow, toast, on, fmtDate, sortBy, plural, statLine, emptyAction, pageMenu, tabs } from '../ui.js';
 import { researchList, researchMeta, bindResearch } from './kb-research.js';
 import { section as researchSection, ensureSection as ensureResearch, isResearchPage } from '../research.js';
+import { topicsView, bindTopics } from './learn-topics.js';
 
 export const title = 'База знаний';
 
@@ -121,12 +122,19 @@ export async function render(root, { params = {}, internal = false, navigate = n
     root.innerHTML = `<div>
       <div class="page-head"><div><div class="eyebrow">Знания</div><h1>База знаний</h1></div></div>
       ${tabsHtml}
+      <div class="lt-wrap" data-lt>${topicsView()}</div>
       <div class="hb-sub kb-learn" data-kb-learn></div>
     </div>`;
     bindTabs(root.firstElementChild);
+    const ltBox = root.querySelector('[data-lt]');
+    const ltRerender = () => { if (ltBox?.isConnected) ltBox.innerHTML = topicsView(); };
+    bindTopics(ltBox, ltRerender);
+    const onLearn = () => ltRerender();
+    window.addEventListener('ultimate:learn', onLearn);
+    learnCleanup = () => window.removeEventListener('ultimate:learn', onLearn);
     const mod = await import('./learning.js');
     const sub = root.querySelector('[data-kb-learn]');
-    if (sub) learnCleanup = await mod.render(sub, { params: { tab: params.lt }, navigate });
+    if (sub) { const c = await mod.render(sub, { params: { tab: params.lt }, navigate }); const prev = learnCleanup; learnCleanup = () => { prev?.(); c?.(); }; }
     return () => { learnCleanup?.(); learnCleanup = null; };
   }
   if (!researchSection() && !db.settings().researchInit) { ensureResearch(); db.setSettings({ researchInit: true }); }   // раздел «Исследования» один раз

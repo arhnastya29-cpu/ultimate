@@ -4,7 +4,7 @@
    Шрифты Google кэшируются по мере загрузки. Данные приложения живут в IndexedDB,
    service worker их не трогает.
    При любом изменении файлов в src/ поднимайте VERSION — старый кэш удалится. */
-const VERSION = 'lifeos-v46';
+const VERSION = 'lifeos-v47';
 const APP_SHELL = [
   "./",
   "index.html",
@@ -65,6 +65,8 @@ const APP_SHELL = [
   "src/signals-ai.js",
   "src/signals.js",
   "src/research.js",
+  "src/learn-ai.js",
+  "src/pages/learn-topics.js",
   "src/styles.css",
   "src/sync.js",
   "src/tg.js",
