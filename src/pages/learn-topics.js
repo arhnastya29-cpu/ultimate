@@ -28,6 +28,7 @@ export function topicCard(t, { compact = false } = {}) {
       <button type="button" class="chip xs ${t.rating === 1 ? 'active good' : ''}" data-action="lt-rate" data-v="1" data-id="${esc(t.id)}" title="Таких тем хочу больше">${icon('star')} интересно</button>
       <button type="button" class="chip xs ${t.status === 'skip' ? 'active' : ''}" data-action="lt-rate" data-v="-1" data-id="${esc(t.id)}" title="Не предлагать похожее">не интересно</button>
       ${t.status !== 'done' ? `<button type="button" class="chip xs" data-action="lt-status" data-status="done" data-id="${esc(t.id)}" title="Разобрала тему">${icon('check')} разобрано</button>` : `<button type="button" class="chip xs" data-action="lt-status" data-status="new" data-id="${esc(t.id)}">вернуть</button>`}
+      ${t.kbPageId && db.get('kbPages', t.kbPageId) ? `<a class="chip xs active good" href="#/kb?page=${esc(t.kbPageId)}" title="Открыть страницу в базе знаний">${icon('folder')} в базе знаний</a>` : `<button type="button" class="chip xs" data-action="lt-kb" data-id="${esc(t.id)}" title="Сделать страницу в базе знаний: объяснение, вопросы, ссылки">${icon('folder')} в базу знаний</button>`}
       <button type="button" class="chip xs" data-action="lt-note" data-id="${esc(t.id)}" title="Сохранить объяснение и вопросы в заметки">${icon('pen')} в заметки</button>
       <button type="button" class="chip xs ncard-del" data-action="lt-del" data-id="${esc(t.id)}" style="margin-left:auto">${icon('trash')}</button>
     </div>
@@ -54,6 +55,24 @@ export function topicsView() {
   ${hidden ? `<div style="text-align:center;margin-top:8px"><button type="button" class="link" data-action="lt-showdone">${showDone ? 'скрыть разобранные и неинтересные' : `показать разобранные и неинтересные · ${hidden}`}</button></div>` : ''}`;
 }
 
+// Тема → страница базы знаний в разделе по её области (раздел создаётся при первой теме этой области).
+export function topicToKb(t) {
+  if (t.kbPageId && db.get('kbPages', t.kbPageId)) return db.get('kbPages', t.kbPageId);
+  const areaName = (t.area || 'Темы для разбора').trim();
+  let section = db.all('kbSections').find(s => s.kind !== 'research' && s.name.toLowerCase() === areaName.toLowerCase());
+  if (!section) section = db.add('kbSections', { name: areaName, icon: '🧠', description: 'Темы, предложенные моделью в Обучении', order: db.all('kbSections').length });
+  const body = [
+    t.why ? `> ${t.why}` : '',
+    t.gist ? `# Суть\n${t.gist}` : '',
+    (t.questions || []).length ? `# Вопросы для размышления\n${t.questions.map(q => `- ${q}`).join('\n')}` : '',
+    (t.links || []).length ? `# Почитать\n${t.links.map(l => `- ${l.title}${l.year ? ` (${l.year})` : ''}: ${l.url}`).join('\n')}` : '',
+    '# Мои заметки\n',
+  ].filter(Boolean).join('\n\n');
+  const page = db.add('kbPages', { sectionId: section.id, title: t.title, body, tags: ['обучение', ...(t.area ? [t.area.toLowerCase()] : [])], pinned: false, fromTopicId: t.id });
+  db.update('learnTopics', t.id, { kbPageId: page.id, status: t.status === 'new' ? 'saved' : t.status });
+  return page;
+}
+
 export function bindTopics(view, rerender) {
   on(view, 'change', '[data-lt-interests]', (e, el) => { db.setSettings({ learnInterests: el.value.trim() }); toast('Сохранено'); });
   on(view, 'change', '[data-lt-auto]', (e, el) => db.setSettings({ learnAutoTopics: el.checked }));
@@ -68,6 +87,11 @@ export function bindTopics(view, rerender) {
     const t = db.get('learnTopics', el.dataset.id); if (!t) return;
     addNote({ type: 'note', title: t.title, body: `${t.why ? t.why + '\n\n' : ''}${t.gist || ''}${(t.questions || []).length ? '\n\n**Вопросы**\n' + t.questions.map(q => `- ${q}`).join('\n') : ''}${(t.links || []).length ? '\n\n**Почитать**\n' + t.links.map(l => `- ${l.title}: ${l.url}`).join('\n') : ''}`, tags: ['обучение', ...(t.area ? [t.area.toLowerCase()] : [])], date: new Date().toISOString().slice(0, 10) });
     L.setTopicStatus(t.id, 'saved'); toast('Записано в заметки');
+  });
+  on(view, 'click', '[data-action="lt-kb"]', (e, el) => {
+    const t = db.get('learnTopics', el.dataset.id); if (!t) return;
+    const page = topicToKb(t);
+    toast(page ? `Страница «${page.title}» создана в базе знаний` : 'Не удалось создать страницу');
   });
   on(view, 'click', '[data-action="lt-research"]', (e, el) => {
     const t = db.get('learnTopics', el.dataset.id); const l = t?.links?.[Number(el.dataset.i)]; if (!l) return;
