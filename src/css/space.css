@@ -192,7 +192,9 @@ h2, h3, h4 { font-family: var(--font-body); font-weight: 700; }
 /* --- Телефон: страница, панель, кнопка «+», меню ☰ --- */
 .head-menu { display: none; }
 @media (max-width: 860px) {
-  #page { padding: 14px 18px 118px; }
+  #page { padding: calc(18px + env(safe-area-inset-top, 0px)) 18px calc(118px + env(safe-area-inset-bottom, 0px)); }   /* запас под статус-бар и вырез */
+  #hub:not([hidden]) + #page { padding-top: 14px; }
+  #hub { padding-top: calc(10px + env(safe-area-inset-top, 0px)); }
   .page-head { margin-bottom: 14px; }
   .page-head h1 { font-size: 26px; }
   .page-head .actions { gap: 8px; }
