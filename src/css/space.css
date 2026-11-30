@@ -194,7 +194,6 @@ h2, h3, h4 { font-family: var(--font-body); font-weight: 700; }
 @media (max-width: 860px) {
   #page { padding: calc(18px + env(safe-area-inset-top, 0px)) 18px calc(118px + env(safe-area-inset-bottom, 0px)); }   /* запас под статус-бар и вырез */
   #hub:not([hidden]) + #page { padding-top: 14px; }
-  #hub { padding-top: calc(10px + env(safe-area-inset-top, 0px)); }
   .page-head { margin-bottom: 14px; }
   .page-head h1 { font-size: 26px; }
   .page-head .actions { gap: 8px; }
@@ -209,7 +208,8 @@ h2, h3, h4 { font-family: var(--font-body); font-weight: 700; }
   .tab-plus { width: 56px; height: 56px; margin-top: -18px; background: var(--acc); color: var(--acc-ink); box-shadow: 0 6px 24px rgba(69,180,255,.45); border: 0; transition: transform .15s; }
   .tab-plus:active { transform: scale(.92); }
   .tab-plus svg { width: 26px; height: 26px; }
-  #hub { padding: 0 18px; }
+  /* Переключатель «Работа» закреплён сверху и виден при прокрутке */
+  #hub { position: sticky; top: 0; z-index: 30; padding: calc(8px + env(safe-area-inset-top, 0px)) 18px 8px; margin: 0; background: var(--glass); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
   .hub-seg { background: var(--card); border-radius: 16px; padding: 4px; gap: 4px; }
   .hub-seg a { height: 36px; min-height: 36px; border-radius: 12px; font-size: 13px; font-weight: 700; color: var(--mute); box-shadow: none; }
   .hub-seg a.active { background: var(--ink); color: var(--bg); box-shadow: none; }
