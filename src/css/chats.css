@@ -49,3 +49,6 @@
 .tg-hide:hover { color: var(--bad); border-color: var(--bad); }
 .tg-summary li { display: flex; gap: 6px; align-items: flex-start; justify-content: space-between; }
 .tg-summary li .tg-hide { flex-shrink: 0; }
+
+.tg-pnote { width: 30px; height: 30px; color: var(--mute); }
+.tg-pnote:hover { color: var(--accent); border-color: var(--accent); }
