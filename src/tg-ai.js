@@ -76,9 +76,11 @@ export async function autoReview() {
 
 // Пока приложение открыто на Mac: раз в 20 минут подтянуть свежий сбор с диска (сервер собирает сам) и разобрать.
 let watch = false;
+// Посты из чатов-заметок → заметки (на Mac, вместе с подгрузкой переписки)
+async function importNotes() { try { const m = await import('./tg-notes.js'); return await m.importChannelPosts(); } catch (e) { console.warn('tg notes', e); return null; } }
 export function startChatsWatch() {
   if (watch) return; watch = true;
-  const tick = async () => { try { if (await tg.autoLoad()) { if (tg.tgStatus()?.session) await tg.load(); await autoReview(); } } catch (e) { console.warn('chats watch', e); } };
+  const tick = async () => { try { if (await tg.autoLoad()) { if (tg.tgStatus()?.session) await tg.load(); await importNotes(); await autoReview(); } } catch (e) { console.warn('chats watch', e); } };
   setTimeout(tick, 20000);
   setInterval(tick, 20 * 60 * 1000);
 }

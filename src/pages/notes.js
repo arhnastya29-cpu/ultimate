@@ -275,6 +275,9 @@ export async function render(root, { params = {}, internal = false } = {}) {
 
   const q = query.trim().toLowerCase();
   let list = base;
+  // Сырые посты из Telegram-чата заметок живут во вкладке «Из источников» и в поиске; в остальных — только сводка,
+  // закреплённые и разобранные моделью (с задачами)
+  if (tab !== 'sources' && !q && !tagFilter) list = list.filter(n => !(n.tgPost && !n.aiReviewedAt && !n.pinned));
   if (tab !== 'sources' && typeFilter !== 'all') list = list.filter(n => typeOf(n) === typeFilter);
   if (tab === 'sources' && srcFilter !== 'all') list = list.filter(n => srcTypeOf(n) === srcFilter);
   if (tagFilter) list = list.filter(n => (n.tags || []).includes(tagFilter));

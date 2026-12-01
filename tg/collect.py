@@ -115,6 +115,11 @@ async def main(mode):
     for m in data['messages']:
         last_id[m['chat']] = max(last_id.get(m['chat'], 0), m['id'])
 
+    try:
+        with open(CONFIG, encoding='utf-8') as f:
+            notes_titles = [str(t).strip().lower() for t in (json.load(f).get('notes_channels') or []) if str(t).strip()]
+    except Exception:
+        notes_titles = []
     added = 0
     chats_seen = 0
     seen = set()                                # чаты из списка диалогов в этом сборе
@@ -143,6 +148,8 @@ async def main(mode):
             name = ent.title
         else:
             continue
+        if name.strip().lower() in notes_titles:
+            continue                   # чат-заметки читает channel.py целиком
         cid = str(dlg.id)
         chats_seen += 1
         seen.add(cid)
@@ -198,8 +205,15 @@ async def main(mode):
     data['messages'].sort(key=lambda m: m['date'])
     data['syncedAt'] = now.isoformat()
     save_data(data)
+    channel = None
+    if notes_titles:
+        try:
+            from channel import collect_channels
+            channel = await collect_channels(client, notes_titles)
+        except Exception as e:
+            channel = {'error': f'{e.__class__.__name__}: {e}'[:200]}
     await client.disconnect()
-    out({'ok': True, 'added': added, 'chats': len(data['chats']), 'messages': len(data['messages']), 'syncedAt': data['syncedAt']})
+    out({'ok': True, 'added': added, 'chats': len(data['chats']), 'messages': len(data['messages']), 'syncedAt': data['syncedAt'], 'channel': channel})
 
 
 if __name__ == '__main__':

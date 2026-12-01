@@ -197,6 +197,19 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header('Content-Length', str(len(raw)))
             self.end_headers()
             return self.wfile.write(raw)
+        if action == 'channel':
+            # Посты из чатов-заметок (tg/channel.py) + сводка, сделанная ассистентом (tg/data/channel_digest.json)
+            try:
+                with open(os.path.join(tg_dir, 'data', 'channel.json'), encoding='utf-8') as f:
+                    d = json.load(f)
+            except Exception:
+                d = {'channels': {}, 'posts': [], 'syncedAt': None}
+            try:
+                with open(os.path.join(tg_dir, 'data', 'channel_digest.json'), encoding='utf-8') as f:
+                    d['digests'] = json.load(f)
+            except Exception:
+                d['digests'] = []
+            return self._json(200, d)
         if action == 'sync':
             if not os.path.exists(py):
                 return self._json(200, {'ok': False, 'error': 'Сначала запустите tg/login.command'})

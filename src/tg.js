@@ -82,6 +82,8 @@ export async function load() {
   window.dispatchEvent(new Event('ultimate:tg'));
   return cache;
 }
+// Посты из чатов-заметок (tg/channel.py) и сводки ассистента — см. tg-notes.js
+export async function loadChannel() { try { return await call('channel', { timeout: 30000 }); } catch { return null; } }
 export async function sync() {
   if (syncing) return null;
   syncing = true; window.dispatchEvent(new Event('ultimate:tg'));

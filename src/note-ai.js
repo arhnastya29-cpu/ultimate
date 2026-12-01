@@ -22,7 +22,7 @@ export async function reviewNote(id) {
   busy.add(id); window.dispatchEvent(new Event('ultimate:noteai'));
   try {
     const people = db.all('people').map(p => p.name).slice(0, 30);
-    const raw = await askPlain(`Ты — ассистент. Сегодня ${today()} (${WD[new Date().getDay()]}). Ниже — быстрая заметка пользователя (надиктована или написана на ходу). Разбери её и верни СТРОГО JSON:
+    const raw = await askPlain(`Ты — ассистент. Сегодня ${today()} (${WD[new Date().getDay()]}). Ниже — ${n.tgPost ? 'пост пользователя из его личного Telegram-чата для заметок и задач (пишет сам себе)' : 'быстрая заметка пользователя (надиктована или написана на ходу)'}. Разбери её и верни СТРОГО JSON:
 {
   "title": "короткое название заметки, 3–7 слов",
   "summary": "итог: о чём заметка, 2–4 предложения по делу (если это одна мысль — перескажи её чётче)",
@@ -39,7 +39,7 @@ ${text.slice(0, 6000)}`, { json: true, maxTokens: 1200 });
     const made = [];
     for (const t of tasks) {
       const who = t.who ? db.all('people').find(p => p.name.toLowerCase().startsWith(String(t.who).toLowerCase().slice(0, 4))) : null;
-      const rec = addTask({ title: cut(t.title, 140), date: /^\d{4}-\d{2}-\d{2}$/.test(String(t.date || '')) ? t.date : null, priority: t.important ? 1 : 2, personId: who?.id || null, source: who ? 'promise' : 'manual', tags: ['голос'], notes: `Из заметки «${cut(j.title || n.title, 60)}»`, link: { kind: 'note', noteId: n.id, label: cut(j.title || n.title, 60) } });
+      const rec = addTask({ title: cut(t.title, 140), date: /^\d{4}-\d{2}-\d{2}$/.test(String(t.date || '')) ? t.date : null, priority: t.important ? 1 : 2, personId: who?.id || null, source: who ? 'promise' : 'manual', tags: [n.tgPost ? 'telegram' : 'голос'], notes: `Из заметки «${cut(j.title || n.title, 60)}»`, link: { kind: 'note', noteId: n.id, label: cut(j.title || n.title, 60) } });
       if (rec) made.push(rec);
     }
     const body = [
