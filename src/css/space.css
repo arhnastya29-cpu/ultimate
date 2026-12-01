@@ -201,7 +201,9 @@ h2, h3, h4 { font-family: var(--font-body); font-weight: 700; }
   .head-menu svg { width: 18px; height: 18px; }
   .blocks.blocks-single { gap: 12px; }
   .block > .card { border-radius: 22px; }
-  .tabbar { background: var(--glass); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-top: 1px solid var(--line); padding: 8px 10px calc(10px + env(safe-area-inset-bottom, 18px)); gap: 2px; }
+  /* Панель: запас под «полоску домой» считается один раз (на обёртке #sidebar), сама панель без лишних отступов */
+  #sidebar { padding: 0 0 env(safe-area-inset-bottom, 0px); background: var(--glass); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-top: 1px solid var(--line); }
+  .tabbar { background: transparent; border-top: 0; padding: 6px 10px 4px; gap: 2px; }
   .tab-item { gap: 4px; color: var(--mute); font-weight: 700; font-size: 11px; }
   .tab-item svg { width: 18px; height: 18px; }
   .tab-item.active { color: var(--acc); }
