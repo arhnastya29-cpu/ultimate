@@ -217,7 +217,8 @@ h2, h3, h4 { font-family: var(--font-body); font-weight: 700; }
 
 /* --- Телефон: ничего не шире экрана (иначе iOS уменьшает масштаб всей страницы) --- */
 @media (max-width: 860px) {
-  html, body { overflow-x: hidden; max-width: 100vw; }
+  /* не трогаем html/body: на iPhone overflow на документе сжимает окно приложения; обрезаем только контейнер */
+  #app { overflow-x: clip; }
   #main, #page, .blocks, .blocks > .stack, .block, .block > .card, .grid-2, .person-grid, .kb-layout { max-width: 100%; min-width: 0; }
   .blocks.blocks-cols { grid-template-columns: minmax(0, 1fr); }
   .grid-2, .person-grid { grid-template-columns: minmax(0, 1fr); }
