@@ -36,6 +36,12 @@ function phoneView() {
     ${s ? renderResult(s.result) : '<div class="small muted">Разбора пока нет: он делается на Mac и приходит сюда синхронизацией.</div>'}
     <div class="tiny muted" style="margin-top:10px">Сама переписка остаётся на Mac. Здесь — итоги: кто ждёт ответа, договорённости, обещания со сроками, что важного. Обновляется, когда Mac собирает чаты (каждые 45 минут, пока там открыт start.command).</div>
   </div>`);
+  const idx = tg.chatIndex();
+  if (idx.length) parts.push(`<div class="card" data-block="tg-people" data-block-title="Люди из чатов">
+    <div class="section-title"><h2>${icon('users')} Люди из чатов</h2><span class="tiny muted">${idx.length}</span></div>
+    <div class="tiny muted" style="margin-bottom:6px">Свяжите собеседника с карточкой в «Людях» один раз — обещания, рекомендации и личное из чата будут попадать к нему.</div>
+    <div class="list">${idx.slice(0, 60).map(c => { const lp = tg.personForChat(c.id); const g = lp ? null : tg.guessPerson(c.name); return `<div class="list-item"><div class="main"><div class="title">${esc(c.name)}</div>${c.lastAt ? `<div class="sub">${ago(c.lastAt)}</div>` : ''}</div>${lp ? `<a class="pill accent" href="#/people?id=${esc(lp.id)}">${icon('user')} ${esc(lp.name)}</a>` : `<button type="button" class="chip xs" data-action="tg-link" data-chat="${esc(c.id)}" data-guess="${esc(g?.id || '')}">${icon('user')} ${g ? `это ${esc(g.name)}?` : 'кто это?'}</button>`}</div>`; }).join('')}</div>
+  </div>`);
   if (groups.length) parts.push(`<div class="stack">${groups.map(g => { const r = g.result || {}; const arr = (k) => Array.isArray(r[k]) ? r[k] : []; return `<div class="card">
       <div class="section-title"><h2>${icon('users')} ${esc(g.chatName || 'Группа')}</h2><span class="tiny muted">разобрано ${ago(g.at)}</span></div>
       <div class="tg-sec">

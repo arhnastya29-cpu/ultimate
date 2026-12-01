@@ -29,13 +29,17 @@ const newer = (a, b) => !a ? b : !b ? a : String(b.at || '') > String(a.at || ''
 export function lastSummary() {
   let ls = null; try { ls = JSON.parse(localStorage.getItem(SUMMARY_KEY) || 'null'); } catch {}
   const d = db.get('chatDigests', 'chat_day');
-  return newer(ls, d ? { date: d.date, result: d.result, chats: d.chats, messages: d.messages, at: d.at, from: 'db' } : null);
+  return newer(ls, d ? { date: d.date, result: d.result, chats: d.chats, messages: d.messages, at: d.at, chatIndex: d.chatIndex || [], from: 'db' } : null);
 }
 export function saveSummary(obj) {
-  const rec = { ...obj, at: new Date().toISOString() };
+  // chatIndex — имена личных чатов (id, name, username, lastAt), чтобы на телефоне работали «кто это?» и связка с карточками
+  const chatIndex = cache ? chatList().filter(c => c.kind === 'user').slice(0, 200).map(c => ({ id: c.id, name: c.name, username: c.username || null, lastAt: c.lastAt || null })) : (lastSummary()?.chatIndex || []);
+  const rec = { ...obj, at: new Date().toISOString(), chatIndex };
   try { localStorage.setItem(SUMMARY_KEY, JSON.stringify(rec)); } catch {}
-  if (syncOn()) db.upsert('chatDigests', { id: 'chat_day', kind: 'day', date: rec.date, result: rec.result, chats: rec.chats, messages: rec.messages, at: rec.at });
+  if (syncOn()) db.upsert('chatDigests', { id: 'chat_day', kind: 'day', date: rec.date, result: rec.result, chats: rec.chats, messages: rec.messages, at: rec.at, chatIndex });
 }
+// Люди из чатов без переписки на этом устройстве (телефон): из индекса последнего разбора
+export const chatIndex = () => (cache ? chatList().filter(c => c.kind === 'user') : (lastSummary()?.chatIndex || []));
 export function groupSummaries() {
   let all = {}; try { all = JSON.parse(localStorage.getItem(GROUPS_KEY) || 'null') || {}; } catch {}
   for (const d of db.where('chatDigests', x => x.kind === 'group')) all[d.chatId] = newer(all[d.chatId], { result: d.result, messages: d.messages, at: d.at, name: d.chatName });
@@ -113,7 +117,7 @@ export function guessPerson(name) {
     || db.all('people').find(p => stem(p.name) && (n.startsWith(stem(p.name)) || (st.length >= 3 && String(p.name).toLowerCase().replace(/ё/g, 'е').startsWith(st)))) || null;
 }
 // Чат по названию из ответа модели (модель видит названия чатов из транскрипта)
-export function chatIdByName(name) { const n = String(name || '').toLowerCase().trim(); if (!n) return null; const list = chatList(); return (list.find(c => c.name.toLowerCase() === n) || list.find(c => c.name.toLowerCase().includes(n) || n.includes(c.name.toLowerCase())))?.id || null; }
+export function chatIdByName(name) { const n = String(name || '').toLowerCase().trim(); if (!n) return null; const list = cache ? chatList() : (lastSummary()?.chatIndex || []); return (list.find(c => c.name.toLowerCase() === n) || list.find(c => c.name.toLowerCase().includes(n) || n.includes(c.name.toLowerCase())))?.id || null; }
 // Человек для строки разбора: по связке чата, иначе догадка по имени чата или собеседника
 export function personForRow(x) { const cid = chatIdByName(x?.chat); const p = cid ? personForChat(cid) : null; return p || guessPerson(x?.who) || guessPerson(x?.chat) || null; }
 
@@ -122,7 +126,7 @@ const p = prefs;
 export const chatList = () => Object.values(cache?.chats || {}).sort((a, b) => String(b.lastAt || '').localeCompare(String(a.lastAt || '')));
 export const activeChats = () => chatList().filter(c => !p().exclude.includes(c.id));
 export const chatName = (id) => cache?.chats?.[id]?.name || '?';
-export const chatOf = (id) => cache?.chats?.[id] || null;
+export const chatOf = (id) => cache?.chats?.[id] || (lastSummary()?.chatIndex || []).map(c => ({ ...c, kind: 'user' })).find(c => c.id === id) || null;
 // Ссылка в Telegram: личный чат — по id или @username; группа — на последнее сообщение (для супергрупп)
 export function chatLink(chat, msgId = null) {
   if (!chat) return '';
