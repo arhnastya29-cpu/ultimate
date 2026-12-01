@@ -242,6 +242,25 @@ ${mine.length ? `\nПримеры реплик пользователя в др�
 ${list.map(m => `[${hm(m.date)}] ${m.me ? 'Я' : cut(m.from || chat.name, 30)}: ${cut(m.text, 400)}`).join('\n')}`;
 }
 
+// Разбор одного личного чата: та же схема, что у общего разбора (waiting, обещания, просьбы, feedback, personal, summary),
+// но по одной переписке целиком. Итог — в chatDigests 'chat_person_<id>' (синхронизируется) и в localStorage.
+const PERSONS_KEY = 'ultimate_tg_persons';
+export function personSummaries() {
+  let all = {}; try { all = JSON.parse(localStorage.getItem(PERSONS_KEY) || 'null') || {}; } catch {}
+  for (const d of db.where('chatDigests', x => x.kind === 'person')) all[d.chatId] = newer(all[d.chatId], { result: d.result, messages: d.messages, at: d.at, name: d.chatName });
+  return all;
+}
+export function savePersonSummary(chatId, obj) {
+  const rec = { ...obj, at: new Date().toISOString(), name: cache?.chats?.[chatId]?.name || chatOf(chatId)?.name || obj.name || '' };
+  try { const all = JSON.parse(localStorage.getItem(PERSONS_KEY) || 'null') || {}; all[chatId] = rec; localStorage.setItem(PERSONS_KEY, JSON.stringify(all)); } catch {}
+  if (syncOn()) db.upsert('chatDigests', { id: 'chat_person_' + chatId, kind: 'person', chatId, chatName: rec.name, result: rec.result, messages: rec.messages, at: rec.at });
+}
+export const personDigests = () => db.where('chatDigests', x => x.kind === 'person').sort((a, b) => String(b.at).localeCompare(String(a.at)));
+export function personChatPrompt(chatId, text, { name = '' } = {}) {
+  const chat = chatOf(chatId);
+  return analysisPrompt(text, { name }).replace('Ниже — переписка пользователя в Telegram за последнее время', `Ниже — вся недавняя переписка пользователя с «${chat?.name || 'собеседником'}» в Telegram (один чат)`) + `\nОсобое внимание: feedback (всё, что «${chat?.name || 'собеседник'}» говорил обо мне, моей работе и идеях) и personal (что он рассказал о себе). Поле chat везде = «${chat?.name || ''}», who = «${chat?.name || ''}».`;
+}
+
 // Разбор одной группы: что решили, кто что взял, открытые вопросы, что касается меня.
 export function groupTranscript(chatId, { maxChars = 11000, limit = 120 } = {}) {
   const list = messagesOf(chatId, limit);

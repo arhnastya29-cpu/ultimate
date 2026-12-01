@@ -42,6 +42,23 @@ export async function reviewGroup(chatId) {
   } finally { busy = false; window.dispatchEvent(new Event('ultimate:tg')); }
 }
 
+// Разбор одного личного чата целиком (последние 120 сообщений, до 11 тыс. знаков)
+export async function reviewPerson(chatId) {
+  if (busy) return null;
+  if (!aiReady()) throw new Error('Помощник не подключён');
+  if (cloudBlocked()) throw new Error('Разрешите отправку в Claude или переключитесь на локальную модель');
+  const tr = tg.groupTranscript(chatId, { maxChars: 11000, limit: 120 });
+  if (!tr.messages) throw new Error('В чате нет сообщений за две недели');
+  busy = true; window.dispatchEvent(new Event('ultimate:tg'));
+  try {
+    const raw = await askPlain(tg.personChatPrompt(chatId, tr.text, { name: db.settings().name || '' }), { json: true, maxTokens: 2200 });
+    const result = parseJson(raw);
+    if (!result) throw new Error('Модель ответила не по форме. Попробуйте ещё раз.');
+    tg.savePersonSummary(chatId, { result, messages: tr.messages });
+    return result;
+  } finally { busy = false; window.dispatchEvent(new Event('ultimate:tg')); }
+}
+
 // Авторазбор на Mac: когда после последнего разбора пришли новые сообщения (сбор новее итога) и прошло ≥ 2 ч,
 // либо разбора за сегодня ещё нет. Только локальная модель или Claude с разрешением.
 export async function autoReview() {

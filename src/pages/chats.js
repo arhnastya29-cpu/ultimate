@@ -15,6 +15,7 @@ let openChat = null;       // id открытого чата (вкладка «c
 let busy = false;          // идёт разбор переписки
 let groupBusy = null;      // id группы, которую разбираем
 let draftBusy = null;      // id чата, для которого пишем ответ
+let personBusy = null;     // id личного чата, который разбираем целиком
 const drafts = {};         // chatId -> текст черновика (только в памяти страницы)
 let error = '';
 let loadError = '';
@@ -36,6 +37,11 @@ function phoneView() {
     ${s ? renderResult(s.result) : '<div class="small muted">Разбора пока нет: он делается на Mac и приходит сюда синхронизацией.</div>'}
     <div class="tiny muted" style="margin-top:10px">Сама переписка остаётся на Mac. Здесь — итоги: кто ждёт ответа, договорённости, обещания со сроками, что важного. Обновляется, когда Mac собирает чаты (каждые 45 минут, пока там открыт start.command).</div>
   </div>`);
+  const persons = tg.personDigests();
+  if (persons.length) parts.push(`<div class="stack">${persons.map(d => { const open = histOpenPerson.has(d.chatId); return `<div class="card">
+      <div class="section-title"><h2>${icon('user')} ${esc(d.chatName || 'Чат')}</h2><span class="row" style="gap:8px;align-items:center"><span class="tiny muted">разобрано ${ago(d.at)}</span><button type="button" class="chip xs" data-action="tg-person-toggle" data-id="${esc(d.chatId)}">${open ? 'свернуть' : 'раскрыть'}</button></span></div>
+      ${open ? renderResult(d.result) : ''}
+    </div>`; }).join('')}</div>`);
   const idx = tg.chatIndex();
   if (idx.length) parts.push(`<div class="card" data-block="tg-people" data-block-title="Люди из чатов">
     <div class="section-title"><h2>${icon('users')} Люди из чатов</h2><span class="tiny muted">${idx.length}</span></div>
@@ -144,6 +150,7 @@ const hoursLabel = (h) => ({ 12: '12 часов', 24: 'сутки', 48: '2 дн�
 const norm = (t) => String(t || '').replace(/\s+/g, ' ').trim().toLowerCase();
 const existingTask = (title) => db.all('tasks').find(t => !t.done && norm(t.title) === norm(title)) || null;
 // «✕ не важно»: строка разбора скрывается на всех устройствах (settings.chatsHidden — нормализованные тексты, до 400)
+const histOpenPerson = new Set();
 const hiddenSet = () => new Set(Array.isArray(db.settings().chatsHidden) ? db.settings().chatsHidden : []);
 const isHidden = (text) => hiddenSet().has(norm(text));
 const hideRow = (text) => { const list = [...hiddenSet()]; list.push(norm(text)); db.setSettings({ chatsHidden: [...new Set(list)].slice(-400) }); };
@@ -198,7 +205,7 @@ function chatsView() {
   return `<div class="card" data-block="tg-chats" data-block-title="Чаты">
     <div class="section-title"><h2>${icon('users')} Люди и группы</h2><span class="tiny muted">${list.length - ex.size} из ${list.length} в разборе</span></div>
     <div class="tiny muted" style="margin-bottom:8px">Галочка — учитывать чат в разборе. Звёздочка — важный человек: его ожидание ответа поднимается вверх и показывается на главной. «Не важно» — не напоминать об этом чате.</div>
-    <div class="list">${list.map(c => `<div class="tg-chat ${ex.has(c.id) ? 'off' : ''} ${tg.priorityOf(c.id) > 0 ? 'is-vip' : ''}"><input type="checkbox" data-tg-include="${esc(c.id)}" ${ex.has(c.id) ? '' : 'checked'} aria-label="Учитывать в разборе"><div class="main"><button type="button" class="small bold ellipsis link" style="text-align:left" data-action="tg-open-chat" data-id="${esc(c.id)}">${esc(c.name)}</button><div class="tiny muted">${c.kind === 'group' ? 'группа' : 'личный'} · ${ago(c.lastAt)}${c.unread ? ` · непрочитано ${c.unread}` : ''}</div></div>${c.kind === 'user' ? `<span class="row wrap" style="gap:4px;justify-content:flex-end">${(() => { const lp = tg.personForChat(c.id); const g = lp ? null : tg.guessPerson(c.name); return lp ? `<a class="pill accent" href="#/people?id=${esc(lp.id)}" title="Карточка человека">${icon('user')} ${esc(lp.name)}</a>` : `<button type="button" class="chip xs" data-action="tg-link" data-chat="${esc(c.id)}" data-guess="${esc(g?.id || '')}">${icon('user')} ${g ? `это ${esc(g.name)}?` : 'кто это?'}</button>`; })()}${prioBtns(c)}</span>` : `<button type="button" class="chip xs" data-action="tg-go-groups">разбор</button>`}</div>`).join('')}</div>
+    <div class="list">${list.map(c => `<div class="tg-chat ${ex.has(c.id) ? 'off' : ''} ${tg.priorityOf(c.id) > 0 ? 'is-vip' : ''}"><input type="checkbox" data-tg-include="${esc(c.id)}" ${ex.has(c.id) ? '' : 'checked'} aria-label="Учитывать в разборе"><div class="main"><button type="button" class="small bold ellipsis link" style="text-align:left" data-action="tg-open-chat" data-id="${esc(c.id)}">${esc(c.name)}</button><div class="tiny muted">${c.kind === 'group' ? 'группа' : 'личный'} · ${ago(c.lastAt)}${c.unread ? ` · непрочитано ${c.unread}` : ''}</div></div>${c.kind === 'user' ? `<span class="row wrap" style="gap:4px;justify-content:flex-end">${(() => { const lp = tg.personForChat(c.id); const g = lp ? null : tg.guessPerson(c.name); return lp ? `<a class="pill accent" href="#/people?id=${esc(lp.id)}" title="Карточка человека">${icon('user')} ${esc(lp.name)}</a>` : `<button type="button" class="chip xs" data-action="tg-link" data-chat="${esc(c.id)}" data-guess="${esc(g?.id || '')}">${icon('user')} ${g ? `это ${esc(g.name)}?` : 'кто это?'}</button>`; })()}<button type="button" class="chip xs ${tg.personSummaries()[c.id] ? 'active good' : ''}" data-action="tg-open-chat" data-id="${esc(c.id)}" title="Разбор этого чата">${icon('zap')} разбор</button>${prioBtns(c)}</span>` : `<button type="button" class="chip xs" data-action="tg-go-groups">разбор</button>`}</div>`).join('')}</div>
   </div>`;
 }
 
@@ -209,7 +216,13 @@ function chatView() {
   const list = tg.messagesOf(c.id, 80);
   let day = '';
   const rows = list.map(m => { const d = m.date.slice(0, 10); const head = d !== day ? `<div class="sg-day-title" style="margin-top:10px">${esc(fmtDate(d, { weekday: true }))}</div>` : ''; day = d; return `${head}<div class="tg-msg ${m.me ? 'is-me' : ''}"><b>${m.me ? 'Я' : esc(m.from || c.name)}</b> <span class="faint">${hm(m.date)}</span> ${esc(m.text)}</div>`; }).join('');
-  return `<div class="card" data-block="tg-chat" data-block-title="Переписка">
+  const ps = c.kind === 'user' ? tg.personSummaries()[c.id] : null;
+  const personCard = c.kind === 'user' ? `<div class="card" data-block="tg-person-review" data-block-title="Разбор чата">
+    <div class="section-title"><h2>${icon('zap')} Разбор этого чата</h2><span class="tiny muted">${personBusy === c.id ? 'читаю переписку…' : ps ? `разобрано ${ago(ps.at)}` : ''}</span></div>
+    ${personBusy === c.id ? '<div class="small muted">Модель читает переписку целиком: обещания, просьбы, рекомендации и личное…</div>' : ps ? renderResult(ps.result) : '<div class="small muted">Модель прочитает всю недавнюю переписку с этим человеком и достанет обещания, просьбы, его рекомендации и замечания, личное. Итог виден и на телефоне.</div>'}
+    <div class="row wrap" style="gap:8px;margin-top:10px">${aiReady() ? `<button type="button" class="btn sm ${ps ? 'secondary' : ''}" data-action="tg-person-review" data-id="${esc(c.id)}" ${personBusy ? 'disabled' : ''}>${icon('zap')} ${ps ? 'Разобрать заново' : 'Разобрать этот чат'}</button>` : '<span class="tiny muted">разбор доступен на Mac</span>'}</div>
+  </div>` : '';
+  return `${personCard}<div class="card" data-block="tg-chat" data-block-title="Переписка">
     <div class="section-title"><h2>${icon(c.kind === 'group' ? 'users' : 'user')} ${esc(c.name)}</h2><span class="row" style="gap:6px">${c.kind === 'user' ? prioBtns(c) : ''}${tg.chatLink(c) ? `<a class="btn sm secondary" href="${esc(tg.chatLink(c))}" target="_blank" rel="noopener">${icon('send')} В Telegram</a>` : ''}</span></div>
     <div class="tg-thread tg-full">${rows || '<div class="small muted">Сообщений за две недели нет</div>'}</div>
   </div>`;
@@ -257,6 +270,13 @@ export async function render(root, { params, navigate }) {
   on(root, 'click', '[data-action="tg-go-review"]', () => { tab = 'review'; rerender(); if (!(tg.lastSummary()?.date === today()) && !busy) review(); });
   on(root, 'click', '[data-action="tg-review"]', () => review());
   on(root, 'click', '[data-action="tg-group"]', (e, el) => reviewGroup(el.dataset.id));
+  on(root, 'click', '[data-action="tg-person-toggle"]', (e, el) => { histOpenPerson.has(el.dataset.id) ? histOpenPerson.delete(el.dataset.id) : histOpenPerson.add(el.dataset.id); rerender(); });
+  on(root, 'click', '[data-action="tg-person-review"]', async (e, el) => {
+    if (personBusy || !guardCloud()) return;
+    personBusy = el.dataset.id; rerender();
+    try { await tgai.reviewPerson(el.dataset.id); toast('Чат разобран'); } catch (err) { toast('Не удалось разобрать: ' + (err.message || err), 5000); }
+    personBusy = null; rerender();
+  });
   on(root, 'click', '[data-action="tg-draft"]', (e, el) => draft(el.dataset.id));
   on(root, 'click', '[data-action="tg-copy"]', async (e, el) => { const t = drafts[el.dataset.id]; if (!t) return; try { await navigator.clipboard.writeText(t); toast('Скопировано — вставьте в Telegram'); } catch { toast('Не удалось скопировать'); } });
   on(root, 'click', '[data-action="tg-dismiss"]', (e, el) => { tg.dismiss(el.dataset.id, el.dataset.msg); toast('Прочитано — напомню, когда напишут снова'); rerender(); });
