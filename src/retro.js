@@ -109,7 +109,7 @@ export function collectDay(d = today()) {
     else if (t.status === 'saved' && sameDay(t.updatedAt, d)) P(`сохранила тему «${t.title}» в базу знаний`, 'обучение');
   }
   const newTopics = db.all('learnTopics').filter(t => t.status === 'new');
-  if (newTopics.length) context.push(`НЕ РАЗОБРАНО, темы ждут (${newTopics.length}): ${newTopics.slice(0, 3).map(t => t.title).join('; ')}`);
+  if (newTopics.length) context.push(`НЕ РАЗОБРАНО: в «Обучении» ждут ${newTopics.length} ${newTopics.length === 1 ? 'тема' : newTopics.length < 5 ? 'темы' : 'тем'} для разбора (названия не называть)`);
   const cards = db.all('flashcards').filter(c => sameDay(c.updatedAt, d) && c.reps > 0);
   if (cards.length) P(`повторила ${cards.length} карточек`, 'обучение');
   const dueCards = db.all('flashcards').filter(c => !c.due || c.due <= d).length;
