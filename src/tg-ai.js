@@ -74,13 +74,32 @@ export async function autoReview() {
   try { return await review(); } catch (e) { console.warn('autoReview', e); return null; }
 }
 
+// Важные чаты разбираются сами по одному: когда в чате появились сообщения новее последнего разбора
+// (не чаще раза в 2 часа на чат, до 4 чатов за проход, чтобы не занимать модель надолго).
+export async function autoReviewImportant() {
+  const s = db.settings();
+  if (s.chatsAutoReview === false || busy || !aiReady() || cloudBlocked()) return 0;
+  const data = tg.tgData(); if (!data?.messages?.length) return 0;
+  const persons = tg.personSummaries(), groups = tg.groupSummaries();
+  let n = 0;
+  for (const id of tg.vipIds()) {
+    if (n >= 4) break;
+    const chat = data.chats[id]; if (!chat) continue;
+    const last = chat.kind === 'group' ? groups[id] : persons[id];
+    const newest = tg.lastMessageAt(id); if (!newest) continue;
+    if (last && (last.at >= newest || Date.now() - new Date(last.at).getTime() < 2 * 3600 * 1000)) continue;
+    try { if (chat.kind === 'group') await reviewGroup(id); else await reviewPerson(id); n++; } catch (e) { console.warn('autoReviewImportant', chat.name, e); }
+  }
+  return n;
+}
+
 // Пока приложение открыто на Mac: раз в 20 минут подтянуть свежий сбор с диска (сервер собирает сам) и разобрать.
 let watch = false;
 // Посты из чатов-заметок → заметки (на Mac, вместе с подгрузкой переписки)
 async function importNotes() { try { const m = await import('./tg-notes.js'); return await m.importChannelPosts(); } catch (e) { console.warn('tg notes', e); return null; } }
 export function startChatsWatch() {
   if (watch) return; watch = true;
-  const tick = async () => { try { if (await tg.autoLoad()) { if (tg.tgStatus()?.session) await tg.load(); await importNotes(); await autoReview(); } } catch (e) { console.warn('chats watch', e); } };
+  const tick = async () => { try { if (await tg.autoLoad()) { if (tg.tgStatus()?.session) await tg.load(); await importNotes(); await autoReview(); await autoReviewImportant(); } } catch (e) { console.warn('chats watch', e); } };
   setTimeout(tick, 20000);
   setInterval(tick, 20 * 60 * 1000);
 }

@@ -265,3 +265,10 @@ h2, h3, h4 { font-family: var(--font-body); font-weight: 700; }
 .rec-btn.on .rec-dot { background: #fff; animation: none; border-radius: 8px; }
 @keyframes recpulse { 0% { box-shadow: 0 0 0 0 rgba(255,110,140,.55); } 100% { box-shadow: 0 0 0 26px rgba(255,110,140,0); } }
 .rec-timer { font-size: 28px; }
+
+/* Пометки чатов: точка слева в списке «Люди и группы» */
+.tg-markdot { width: 8px; height: 8px; border-radius: 50%; flex: none; margin-top: 6px; background: var(--border, #334); }
+.tg-markdot.vip { background: var(--warn, #f5b942); box-shadow: 0 0 6px var(--warn, #f5b942); }
+.tg-markdot.skip { background: transparent; border: 1px solid var(--border, #334); }
+.tg-chat.off .main { opacity: .55; }
+.list-item.off .main { opacity: .55; }

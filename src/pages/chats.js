@@ -46,7 +46,13 @@ function phoneView() {
   if (idx.length) parts.push(`<div class="card" data-block="tg-people" data-block-title="Люди из чатов">
     <div class="section-title"><h2>${icon('users')} Люди из чатов</h2><span class="tiny muted">${idx.length}</span></div>
     <div class="tiny muted" style="margin-bottom:6px">Свяжите собеседника с карточкой в «Людях» один раз — обещания, рекомендации и личное из чата будут попадать к нему.</div>
-    <div class="list">${idx.slice(0, 60).map(c => { const lp = tg.personForChat(c.id); const g = lp ? null : tg.guessPerson(c.name); return `<div class="list-item"><div class="main"><div class="title">${esc(c.name)}</div>${c.lastAt ? `<div class="sub">${ago(c.lastAt)}</div>` : ''}</div>${lp ? `<a class="pill accent" href="#/people?id=${esc(lp.id)}">${icon('user')} ${esc(lp.name)}</a>` : `<button type="button" class="chip xs" data-action="tg-link" data-chat="${esc(c.id)}" data-guess="${esc(g?.id || '')}">${icon('user')} ${g ? `это ${esc(g.name)}?` : 'кто это?'}</button>`}</div>`; }).join('')}</div>
+    <div class="list">${idx.slice(0, 60).map(c => { const lp = tg.personForChat(c.id); const g = lp ? null : tg.guessPerson(c.name); return `<div class="list-item ${tg.markOf(c.id) === 'skip' ? 'off' : ''}"><div class="main"><div class="title">${tg.markOf(c.id) === 'vip' ? '★ ' : ''}${esc(c.name)}</div>${c.lastAt ? `<div class="sub">${ago(c.lastAt)}</div>` : ''}</div><span class="row wrap" style="gap:4px;justify-content:flex-end">${lp ? `<a class="pill accent" href="#/people?id=${esc(lp.id)}">${icon('user')} ${esc(lp.name)}</a>` : `<button type="button" class="chip xs" data-action="tg-link" data-chat="${esc(c.id)}" data-guess="${esc(g?.id || '')}">${icon('user')} ${g ? `это ${esc(g.name)}?` : 'кто это?'}</button>`}${prioBtns(c)}</span></div>`; }).join('')}</div>
+  </div>`);
+  const gidx = tg.chatIndexAll().filter(c => c.kind === 'group');
+  if (gidx.length) parts.push(`<div class="card" data-block="tg-groups-idx" data-block-title="Группы">
+    <div class="section-title"><h2>${icon('users')} Группы</h2><span class="tiny muted">${gidx.length}</span></div>
+    <div class="tiny muted" style="margin-bottom:6px">Звёздочка — важная группа: всегда в сводке и разбирается на Mac сама. «Не разбирать» — не попадает в разбор.</div>
+    <div class="list">${gidx.slice(0, 60).map(c => `<div class="list-item ${tg.markOf(c.id) === 'skip' ? 'off' : ''}"><div class="main"><div class="title">${tg.markOf(c.id) === 'vip' ? '★ ' : ''}${esc(c.name)}</div>${c.lastAt ? `<div class="sub">${ago(c.lastAt)}</div>` : ''}</div>${prioBtns(c)}</div>`).join('')}</div>
   </div>`);
   if (groups.length) parts.push(`<div class="stack">${groups.map(g => { const r = g.result || {}; const arr = (k) => Array.isArray(r[k]) ? r[k] : []; return `<div class="card">
       <div class="section-title"><h2>${icon('users')} ${esc(g.chatName || 'Группа')}</h2><span class="tiny muted">разобрано ${ago(g.at)}</span></div>
@@ -77,7 +83,7 @@ function setupView(st) {
 const setupDetails = (st) => `<details class="sg-adv"><summary class="btn secondary sm">${icon('send')} Подключение Telegram на Mac</summary><div style="margin-top:10px">${setupView(st)}</div></details>`;
 
 // Кнопки приоритета человека: ★ важный / «не важно»
-const prioBtns = (c) => { const pv = tg.priorityOf(c.id); return `<span class="tg-prio"><button type="button" class="icon-btn sm ${pv > 0 ? 'on' : ''}" data-action="tg-prio" data-id="${esc(c.id)}" data-v="1" title="${pv > 0 ? 'Убрать из важных' : 'Важный человек: выше в списке и на главной'}" aria-label="Важный">${icon('star')}</button><button type="button" class="chip xs ${pv < 0 ? 'active' : ''}" data-action="tg-prio" data-id="${esc(c.id)}" data-v="-1" title="Не важно: не показывать в «ждут ответа» и на главной">не важно</button></span>`; };
+const prioBtns = (c) => { const m = tg.markOf(c.id); return `<span class="tg-prio"><button type="button" class="icon-btn sm ${m === 'vip' ? 'on' : ''}" data-action="tg-prio" data-id="${esc(c.id)}" data-v="1" title="${m === 'vip' ? 'Убрать из важных' : 'Важный чат: всегда в сводке, разбирается сам, выше в списках и на главной'}" aria-label="Важный">${icon('star')}</button><button type="button" class="chip xs ${m === 'skip' ? 'active' : ''}" data-action="tg-prio" data-id="${esc(c.id)}" data-v="-1" title="Не разбирать: не попадает в сводку, «ждут ответа» и напоминания">${m === 'skip' ? 'не разбираю' : 'не разбирать'}</button></span>`; };
 
 function waitItem(w) {
   const link = tg.chatLink(w.chat, w.msg.id);
@@ -180,12 +186,13 @@ function renderResult(r) {
 }
 
 function groupsView() {
-  const groups = tg.chatList().filter(c => c.kind === 'group' && !tg.prefs().exclude.includes(c.id));
+  const skip = new Set(tg.skipIds());
+  const groups = tg.chatList().filter(c => c.kind === 'group' && !skip.has(c.id)).sort((a, b) => tg.priorityOf(b.id) - tg.priorityOf(a.id));
   if (!groups.length) return `<div class="card tiny muted" style="text-align:center">Групп пока нет</div>`;
   const all = tg.groupSummaries();
   return `<div class="stack">${groups.map(c => { const g = all[c.id]; const n = tg.messagesOf(c.id, 500).length; const r = g?.result; const arr = (k) => Array.isArray(r?.[k]) ? r[k] : [];
     return `<div class="card" data-block="tg-group-${esc(c.id)}">
-      <div class="section-title"><h2>${icon('users')} ${esc(c.name)}</h2><span class="tiny muted">${n} ${plural(n, 'сообщение', 'сообщения', 'сообщений')} · ${ago(c.lastAt)}</span></div>
+      <div class="section-title"><h2>${icon('users')} ${esc(c.name)}</h2><span class="row" style="gap:6px;align-items:center"><span class="tiny muted">${n} ${plural(n, 'сообщение', 'сообщения', 'сообщений')} · ${ago(c.lastAt)}</span>${prioBtns(c)}</span></div>
       ${groupBusy === c.id ? '<div class="small muted">Читаю группу…</div>' : r ? `<div class="tg-sec">
         ${arr('decisions').length ? `<h4>Решили</h4><ul class="tg-summary">${arr('decisions').map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
         ${arr('owners').length ? `<h4>Кто что взял</h4>${arr('owners').map(x => `<div class="tg-row"><div class="main"><div><b>${esc(x.who || '')}</b> — ${esc(x.what || '')}</div>${x.due || x.due_date ? `<div class="tiny muted">${dueLabel(x)}</div>` : ''}</div>${existingTask(`${x.who || ''}: ${x.what || ''}`) ? doneChip(existingTask(`${x.who || ''}: ${x.what || ''}`)) : `<button type="button" class="btn sm secondary" data-action="tg-task" data-title="${esc(`${x.who || ''}: ${x.what || ''}`)}" data-notes="${esc(`Группа ${c.name}`)}" data-date="${esc(isoDay(x.due_date))}" data-direction="theirs" data-chat="${esc(c.id)}">${icon('check')} Задача</button>`}</div>`).join('')}` : ''}
@@ -200,12 +207,12 @@ function groupsView() {
 
 function chatsView() {
   const list = tg.chatList();
-  const ex = new Set(tg.prefs().exclude);
+  const ex = new Set(tg.skipIds());
   if (!list.length) return `<div class="card tiny muted" style="text-align:center">Чатов пока нет — нажмите «Обновить»</div>`;
   return `<div class="card" data-block="tg-chats" data-block-title="Чаты">
     <div class="section-title"><h2>${icon('users')} Люди и группы</h2><span class="tiny muted">${list.length - ex.size} из ${list.length} в разборе</span></div>
-    <div class="tiny muted" style="margin-bottom:8px">Галочка — учитывать чат в разборе. Звёздочка — важный человек: его ожидание ответа поднимается вверх и показывается на главной. «Не важно» — не напоминать об этом чате.</div>
-    <div class="list">${list.map(c => `<div class="tg-chat ${ex.has(c.id) ? 'off' : ''} ${tg.priorityOf(c.id) > 0 ? 'is-vip' : ''}"><input type="checkbox" data-tg-include="${esc(c.id)}" ${ex.has(c.id) ? '' : 'checked'} aria-label="Учитывать в разборе"><div class="main"><button type="button" class="small bold ellipsis link" style="text-align:left" data-action="tg-open-chat" data-id="${esc(c.id)}">${esc(c.name)}</button><div class="tiny muted">${c.kind === 'group' ? 'группа' : 'личный'} · ${ago(c.lastAt)}${c.unread ? ` · непрочитано ${c.unread}` : ''}</div></div>${c.kind === 'user' ? `<span class="row wrap" style="gap:4px;justify-content:flex-end">${(() => { const lp = tg.personForChat(c.id); const g = lp ? null : tg.guessPerson(c.name); return lp ? `<a class="pill accent" href="#/people?id=${esc(lp.id)}" title="Карточка человека">${icon('user')} ${esc(lp.name)}</a>` : `<button type="button" class="chip xs" data-action="tg-link" data-chat="${esc(c.id)}" data-guess="${esc(g?.id || '')}">${icon('user')} ${g ? `это ${esc(g.name)}?` : 'кто это?'}</button>`; })()}<button type="button" class="chip xs ${tg.personSummaries()[c.id] ? 'active good' : ''}" data-action="tg-open-chat" data-id="${esc(c.id)}" title="Разбор этого чата">${icon('zap')} разбор</button>${prioBtns(c)}</span>` : `<button type="button" class="chip xs" data-action="tg-go-groups">разбор</button>`}</div>`).join('')}</div>
+    <div class="tiny muted" style="margin-bottom:8px">Звёздочка — важный чат: всегда в сводке, разбирается сам, выше в списках и на главной. «Не разбирать» — чат не попадает в разбор и напоминания и показывается на главной. «Не важно» — не напоминать об этом чате.</div>
+    <div class="list">${list.map(c => `<div class="tg-chat ${ex.has(c.id) ? 'off' : ''} ${tg.priorityOf(c.id) > 0 ? 'is-vip' : ''}"><span class="tg-markdot ${tg.markOf(c.id) || 'plain'}" title="${tg.markOf(c.id) === 'vip' ? 'важный' : tg.markOf(c.id) === 'skip' ? 'не разбираю' : 'обычный'}"></span><div class="main"><button type="button" class="small bold ellipsis link" style="text-align:left" data-action="tg-open-chat" data-id="${esc(c.id)}">${esc(c.name)}</button><div class="tiny muted">${c.kind === 'group' ? 'группа' : 'личный'} · ${ago(c.lastAt)}${c.unread ? ` · непрочитано ${c.unread}` : ''}</div></div>${c.kind === 'user' ? `<span class="row wrap" style="gap:4px;justify-content:flex-end">${(() => { const lp = tg.personForChat(c.id); const g = lp ? null : tg.guessPerson(c.name); return lp ? `<a class="pill accent" href="#/people?id=${esc(lp.id)}" title="Карточка человека">${icon('user')} ${esc(lp.name)}</a>` : `<button type="button" class="chip xs" data-action="tg-link" data-chat="${esc(c.id)}" data-guess="${esc(g?.id || '')}">${icon('user')} ${g ? `это ${esc(g.name)}?` : 'кто это?'}</button>`; })()}<button type="button" class="chip xs ${tg.personSummaries()[c.id] ? 'active good' : ''}" data-action="tg-open-chat" data-id="${esc(c.id)}" title="Разбор этого чата">${icon('zap')} разбор</button>${prioBtns(c)}</span>` : `<span class="row wrap" style="gap:4px;justify-content:flex-end"><button type="button" class="chip xs ${tg.groupSummaries()[c.id] ? 'active good' : ''}" data-action="tg-go-groups">${icon('zap')} разбор</button>${prioBtns(c)}</span>`}</div>`).join('')}</div>
   </div>`;
 }
 
@@ -223,7 +230,7 @@ function chatView() {
     <div class="row wrap" style="gap:8px;margin-top:10px">${aiReady() ? `<button type="button" class="btn sm ${ps ? 'secondary' : ''}" data-action="tg-person-review" data-id="${esc(c.id)}" ${personBusy ? 'disabled' : ''}>${icon('zap')} ${ps ? 'Разобрать заново' : 'Разобрать этот чат'}</button>` : '<span class="tiny muted">разбор доступен на Mac</span>'}</div>
   </div>` : '';
   return `${personCard}<div class="card" data-block="tg-chat" data-block-title="Переписка">
-    <div class="section-title"><h2>${icon(c.kind === 'group' ? 'users' : 'user')} ${esc(c.name)}</h2><span class="row" style="gap:6px">${c.kind === 'user' ? prioBtns(c) : ''}${tg.chatLink(c) ? `<a class="btn sm secondary" href="${esc(tg.chatLink(c))}" target="_blank" rel="noopener">${icon('send')} В Telegram</a>` : ''}</span></div>
+    <div class="section-title"><h2>${icon(c.kind === 'group' ? 'users' : 'user')} ${esc(c.name)}</h2><span class="row" style="gap:6px">${prioBtns(c)}${tg.chatLink(c) ? `<a class="btn sm secondary" href="${esc(tg.chatLink(c))}" target="_blank" rel="noopener">${icon('send')} В Telegram</a>` : ''}</span></div>
     <div class="tg-thread tg-full">${rows || '<div class="small muted">Сообщений за две недели нет</div>'}</div>
   </div>`;
 }
@@ -252,7 +259,7 @@ export async function render(root, { params, navigate }) {
           ${pageMenu([{ label: 'Люди и группы', action: 'tg-tab-chats', icon: 'users' }])}
         </div>
       </div>
-      ${ready ? `${statLine([waiting.length ? [`ждут ответа <b>${waiting.length}</b>${vipN ? ` (важных ${vipN})` : ''}`, 'warn'] : 'никто не ждёт ответа', `чатов <b>${tg.activeChats().length}</b>`, syncNote ? [syncNote, 'good'] : `собрано ${ago(data?.syncedAt || st?.syncedAt)}`, st?.auto ? [`сбор сам каждые ${st.auto} мин`, 'muted'] : ''])}
+      ${ready ? `${statLine([waiting.length ? [`ждут ответа <b>${waiting.length}</b>${vipN ? ` (важных ${vipN})` : ''}`, 'warn'] : 'никто не ждёт ответа', `чатов <b>${tg.activeChats().length}</b>${tg.vipIds().length ? `, важных <b>${tg.vipIds().length}</b>` : ''}`, syncNote ? [syncNote, 'good'] : `собрано ${ago(data?.syncedAt || st?.syncedAt)}`, st?.auto ? [`сбор сам каждые ${st.auto} мин`, 'muted'] : ''])}
         ${tabs([['review', 'Разбор'], ['waiting', 'Ждут ответа', waiting.length || null], ['groups', 'Группы', groupsN || null], ['chats', 'Люди'], ...(tab === 'chat' ? [['chat', tg.chatOf(openChat)?.name?.slice(0, 18) || 'Чат']] : [])], tab, 'data-tg-tab')}
         <div class="tg-body">${tab === 'review' ? reviewView() : tab === 'waiting' ? waitingView() : tab === 'groups' ? groupsView() : tab === 'chat' ? chatView() : chatsView()}</div>`
         : phoneView() ? `<div class="tg-body">${phoneView()}${setupDetails(st)}</div>` : `<div class="tg-body">${setupView(st)}</div>`}
@@ -313,7 +320,7 @@ export async function render(root, { params, navigate }) {
   on(root, 'click', '[data-action="tg-person-new"]', (e, el) => { const cid = tg.chatIdByName(el.dataset.chat); openLinkModal(cid, '', { name: el.dataset.name, then: (p) => { if (el.dataset.text) addNote({ type: 'note', title: el.dataset.text, body: `Из переписки, ${fmtDate(today())}`, personId: p.id, date: today(), tags: ['чаты', 'личное'] }); toast(`Карточка «${p.name}» готова`); } }); });
   on(root, 'click', '[data-action="tg-hide"]', (e, el) => { hideRow(el.dataset.key); toast('Скрыто'); });
   on(root, 'click', '[data-action="tg-undismiss"]', () => { tg.setPrefs({ dismissed: {} }); rerender(); });
-  on(root, 'click', '[data-action="tg-prio"]', (e, el) => { const v = Number(el.dataset.v); const cur = tg.priorityOf(el.dataset.id); tg.setPriority(el.dataset.id, cur === v ? 0 : v); toast(cur === v ? 'Обычный чат' : v > 0 ? 'Важный человек' : 'Не важно — напоминать не буду'); rerender(); });
+  on(root, 'click', '[data-action="tg-prio"]', (e, el) => { const v = Number(el.dataset.v); const cur = tg.priorityOf(el.dataset.id); tg.setPriority(el.dataset.id, cur === v ? 0 : v); toast(cur === v ? 'Обычный чат: в общем разборе' : v > 0 ? 'Важный чат: всегда в сводке и разбирается сам' : 'Не разбираю этот чат'); rerender(); });
   on(root, 'change', '[data-tg-quiet]', (e, el) => { tg.setPrefs({ quietDays: Number(el.value) || 7 }); rerender(); });
   on(root, 'click', '[data-action="tg-note"]', () => { const s = tg.lastSummary(); if (!s) return; addNote({ type: 'note', title: `Разбор чатов ${fmtDate(s.date)}`, body: summaryText(s.result), tags: ['чаты'], date: s.date }); toast('Записано в заметки'); });
   on(root, 'click', '[data-action="tg-task"]', (e, el) => {
@@ -333,7 +340,6 @@ export async function render(root, { params, navigate }) {
   on(root, 'change', '[data-tg-cloud]', (e, el) => { tg.setPrefs({ allowCloud: el.checked }); rerender(); });
   on(root, 'change', '[data-tg-auto]', (e, el) => { db.setSettings({ chatsAutoReview: el.checked }); });
   on(root, 'change', '[data-tg-syncsum]', (e, el) => { db.setSettings({ chatsSyncSummary: el.checked }); if (el.checked) { const s = tg.lastSummary(); if (s) tg.saveSummary(s); } });
-  on(root, 'change', '[data-tg-include]', (e, el) => { const ex = new Set(tg.prefs().exclude); if (el.checked) ex.delete(el.dataset.tgInclude); else ex.add(el.dataset.tgInclude); tg.setPrefs({ exclude: [...ex] }); rerender(); });
 
   // «Кто это?»: связать чат с существующей карточкой или создать новую; then(person) — что сделать после
   function openLinkModal(chatId, guessId = '', { name = '', then = null } = {}) {

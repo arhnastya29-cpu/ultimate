@@ -19,7 +19,7 @@ export const tgStatus = () => status;
 
 // Настройки раздела (только на этом Mac): exclude — чаты вне разбора; priority — { chatId: 1 важный | -1 не важный };
 // dismissed — { chatId: id последнего сообщения, которое отмечено «прочитано» }; quietDays — через сколько дней молчания напоминать.
-const DEF = { exclude: [], hours: 24, allowCloud: false, priority: {}, dismissed: {}, quietDays: 7 };
+const DEF = { exclude: [], hours: 24, allowCloud: false, priority: {}, dismissed: {}, quietDays: 7 };   // exclude/priority — устаревшие, см. chatMarks
 export function prefs() { try { return { ...DEF, ...(JSON.parse(localStorage.getItem(PREFS_KEY) || 'null') || {}) }; } catch { return { ...DEF }; } }
 export function setPrefs(patch) { try { localStorage.setItem(PREFS_KEY, JSON.stringify({ ...prefs(), ...patch })); } catch {} window.dispatchEvent(new Event('ultimate:tg')); }
 // Итоги разбора (JSON без переписки). При chatsSyncSummary — в базе (коллекция chatDigests, синхронизируется на
@@ -33,13 +33,14 @@ export function lastSummary() {
 }
 export function saveSummary(obj) {
   // chatIndex — имена личных чатов (id, name, username, lastAt), чтобы на телефоне работали «кто это?» и связка с карточками
-  const chatIndex = cache ? chatList().filter(c => c.kind === 'user').slice(0, 200).map(c => ({ id: c.id, name: c.name, username: c.username || null, lastAt: c.lastAt || null })) : (lastSummary()?.chatIndex || []);
+  const chatIndex = cache ? chatList().slice(0, 300).map(c => ({ id: c.id, name: c.name, kind: c.kind, username: c.username || null, lastAt: c.lastAt || null })) : (lastSummary()?.chatIndex || []);
   const rec = { ...obj, at: new Date().toISOString(), chatIndex };
   try { localStorage.setItem(SUMMARY_KEY, JSON.stringify(rec)); } catch {}
   if (syncOn()) db.upsert('chatDigests', { id: 'chat_day', kind: 'day', date: rec.date, result: rec.result, chats: rec.chats, messages: rec.messages, at: rec.at, chatIndex });
 }
 // Люди из чатов без переписки на этом устройстве (телефон): из индекса последнего разбора
-export const chatIndex = () => (cache ? chatList().filter(c => c.kind === 'user') : (lastSummary()?.chatIndex || []));
+export const chatIndex = () => (cache ? chatList() : (lastSummary()?.chatIndex || [])).filter(c => (c.kind || 'user') === 'user');
+export const chatIndexAll = () => (cache ? chatList() : (lastSummary()?.chatIndex || [])).map(c => ({ ...c, kind: c.kind || 'user' }));
 export function groupSummaries() {
   let all = {}; try { all = JSON.parse(localStorage.getItem(GROUPS_KEY) || 'null') || {}; } catch {}
   for (const d of db.where('chatDigests', x => x.kind === 'group')) all[d.chatId] = newer(all[d.chatId], { result: d.result, messages: d.messages, at: d.at, name: d.chatName });
@@ -53,8 +54,26 @@ export function saveGroupSummary(chatId, obj) {
 // На телефоне (без Mac) имена чатов берём из сохранённых итогов
 export const digestGroups = () => db.where('chatDigests', x => x.kind === 'group').sort((a, b) => String(b.at).localeCompare(String(a.at)));
 
-export const priorityOf = (id) => Number(prefs().priority?.[id]) || 0;
-export function setPriority(id, v) { const p = { ...prefs().priority }; if (v) p[id] = v; else delete p[id]; setPrefs({ priority: p }); }
+// Пометки чатов (settings.chatMarks — синхронизируются, можно ставить и с телефона):
+//   'vip'  — важный: выше в списках и на главной, всегда входит в сводку, разбирается сам по одному;
+//   'skip' — не разбирать: не попадает в сводку, «ждут ответа», группы и затишье;
+//   ''     — обычный: входит в общий разбор.
+// Старые локальные настройки (priority 1/-1, exclude) один раз переносятся в пометки.
+export function chatMarks() {
+  const s = db.settings();
+  if (s.chatMarks && typeof s.chatMarks === 'object') return s.chatMarks;
+  const pr = prefs(); const m = {};
+  for (const [id, v] of Object.entries(pr.priority || {})) { if (Number(v) > 0) m[id] = 'vip'; else if (Number(v) < 0) m[id] = 'skip'; }
+  for (const id of pr.exclude || []) if (!m[id]) m[id] = 'skip';
+  if (Object.keys(m).length) db.setSettings({ chatMarks: m });
+  return m;
+}
+export const markOf = (id) => chatMarks()[id] || '';
+export function setMark(id, mark) { const m = { ...chatMarks() }; if (mark) m[id] = mark; else delete m[id]; db.setSettings({ chatMarks: m }); window.dispatchEvent(new Event('ultimate:tg')); }
+export const vipIds = () => Object.entries(chatMarks()).filter(([, v]) => v === 'vip').map(([id]) => id);
+export const skipIds = () => Object.entries(chatMarks()).filter(([, v]) => v === 'skip').map(([id]) => id);
+export const priorityOf = (id) => { const m = markOf(id); return m === 'vip' ? 1 : m === 'skip' ? -1 : 0; };
+export function setPriority(id, v) { setMark(id, v > 0 ? 'vip' : v < 0 ? 'skip' : ''); }
 // «Прочитано»: убрать чат из «ждут ответа», пока не придёт новое сообщение
 export function dismiss(chatId, msgId) { setPrefs({ dismissed: { ...prefs().dismissed, [chatId]: Number(msgId) || 0 } }); }
 export const isDismissed = (chatId, msgId) => (prefs().dismissed?.[chatId] || 0) >= Number(msgId);
@@ -126,9 +145,9 @@ export function personForRow(x) { const cid = chatIdByName(x?.chat); const p = c
 // ---------- выборки ----------
 const p = prefs;
 export const chatList = () => Object.values(cache?.chats || {}).sort((a, b) => String(b.lastAt || '').localeCompare(String(a.lastAt || '')));
-export const activeChats = () => chatList().filter(c => !p().exclude.includes(c.id));
+export const activeChats = () => { const ex = new Set(skipIds()); return chatList().filter(c => !ex.has(c.id)); };
 export const chatName = (id) => cache?.chats?.[id]?.name || '?';
-export const chatOf = (id) => cache?.chats?.[id] || (lastSummary()?.chatIndex || []).map(c => ({ ...c, kind: 'user' })).find(c => c.id === id) || null;
+export const chatOf = (id) => cache?.chats?.[id] || (lastSummary()?.chatIndex || []).map(c => ({ ...c, kind: c.kind || 'user' })).find(c => c.id === id) || null;
 // Ссылка в Telegram: личный чат — по id или @username; группа — на последнее сообщение (для супергрупп)
 export function chatLink(chat, msgId = null) {
   if (!chat) return '';
@@ -139,10 +158,11 @@ export function chatLink(chat, msgId = null) {
 }
 const sinceIso = (hours) => new Date(Date.now() - hours * 3600 * 1000).toISOString();
 export function messagesSince(hours, { includeExcluded = false } = {}) {
-  const ex = new Set(includeExcluded ? [] : p().exclude);
+  const ex = new Set(includeExcluded ? [] : skipIds());
   const since = sinceIso(hours);
   return (cache?.messages || []).filter(m => m.date >= since && !ex.has(m.chat));
 }
+export const lastMessageAt = (chatId) => { const l = (cache?.messages || []).filter(m => m.chat === chatId); return l.length ? l[l.length - 1].date : null; };
 export const messagesOf = (chatId, n = 60) => (cache?.messages || []).filter(m => m.chat === chatId).slice(-n);
 
 // Кто ждёт ответа: личные чаты, где последнее сообщение не моё и ему больше minHours часов.
@@ -150,7 +170,7 @@ export const messagesOf = (chatId, n = 60) => (cache?.messages || []).filter(m =
 export function waitingForMe({ minHours = 2, maxDays = 7, includeDismissed = false } = {}) {
   if (!cache) return [];
   const pr = p();
-  const ex = new Set(pr.exclude);
+  const ex = new Set(skipIds());
   const since = sinceIso(maxDays * 24);
   const lastByChat = new Map();
   for (const m of cache.messages) if (m.date >= since) lastByChat.set(m.chat, m);   // отсортированы по дате
@@ -175,8 +195,7 @@ export function quietContacts({ days = p().quietDays || 7 } = {}) {
   if (!cache) return [];
   const pr = p();
   const out = [];
-  for (const [id, v] of Object.entries(pr.priority || {})) {
-    if (Number(v) <= 0) continue;
+  for (const id of vipIds()) {
     const chat = cache.chats[id]; if (!chat || chat.kind !== 'user') continue;
     const last = chat.lastAt ? new Date(chat.lastAt).getTime() : 0;
     const d = last ? (Date.now() - last) / 86400000 : 999;
@@ -194,14 +213,14 @@ export function transcript({ hours = 24, maxChars = 12000, perChat = 40 } = {}) 
   const msgs = messagesSince(hours);
   const byChat = new Map();
   for (const m of msgs) (byChat.get(m.chat) || byChat.set(m.chat, []).get(m.chat)).push(m);
-  const pr = p();
-  const chats = [...byChat.entries()].sort((a, b) => (Number(pr.priority?.[b[0]]) || 0) - (Number(pr.priority?.[a[0]]) || 0) || b[1][b[1].length - 1].date.localeCompare(a[1][a[1].length - 1].date));
+  const chats = [...byChat.entries()].sort((a, b) => priorityOf(b[0]) - priorityOf(a[0]) || b[1][b[1].length - 1].date.localeCompare(a[1][a[1].length - 1].date));
   let text = '', used = 0;
   for (const [id, list] of chats) {
     const chat = cache.chats[id];
-    const block = `## ${chat?.name || '?'} (${chat?.kind === 'group' ? 'группа' : 'личный чат'}${(Number(pr.priority?.[id]) || 0) > 0 ? ', важный человек' : ''})\n` +
-      list.slice(-perChat).map(m => `[${hm(m.date)}] ${m.me ? 'Я' : cut(m.from || 'Собеседник', 30)}: ${cut(m.text, 300)}`).join('\n') + '\n\n';
-    if (text.length + block.length > maxChars) { if (!text) text = block.slice(0, maxChars); break; }
+    const vip = priorityOf(id) > 0;    // важные чаты — первыми, с бо́льшим хвостом, и в сводку попадают всегда
+    const block = `## ${chat?.name || '?'} (${chat?.kind === 'group' ? 'группа' : 'личный чат'}${vip ? ', важный' : ''})\n` +
+      list.slice(-(vip ? perChat * 2 : perChat)).map(m => `[${hm(m.date)}] ${m.me ? 'Я' : cut(m.from || 'Собеседник', 30)}: ${cut(m.text, 300)}`).join('\n') + '\n\n';
+    if (text.length + block.length > maxChars) { if (!text || vip) { text += block.slice(0, Math.max(0, maxChars * (vip ? 1.3 : 1) - text.length)); used++; } if (!vip) break; else continue; }
     text += block; used++;
   }
   return { text, chats: used, messages: msgs.length };
