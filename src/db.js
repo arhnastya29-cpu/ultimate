@@ -33,6 +33,7 @@ export const COLLECTIONS = [
   'whoopDays',
   'chatDigests',
   'learnTopics', 'learnExplore',
+  'retros',
 ];
 
 export const DEFAULT_SETTINGS = {

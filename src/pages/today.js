@@ -11,7 +11,8 @@ import { whoopOn, recoveryClass, recoveryWord, whoopUsed } from '../whoop.js';
 import { tgData, waitingForMe, quietContacts, chatLink, lastSummary } from '../tg.js';
 import { cleanDigest, titleOf } from '../signals.js';
 import { topicCard } from './learn-topics.js';
-import { esc, icon, today, addDays, fmtDate, fmtDateLong, fmtMinutes, fmtNum, fmtMoney, progressBar, checkBtn, on, toast, weekDays, lastNDays, sum, monthKey, plural, daysBetween, clamp, pageMenu, statLine } from '../ui.js';
+import { retroOn, collectDay, buildRetro, isBuilding as retroBusy, isStale as retroStale } from '../retro.js';
+import { esc, icon, today, addDays, fmtDate, fmtDateLong, fmtMinutes, fmtNum, fmtMoney, progressBar, checkBtn, ring, on, toast, weekDays, lastNDays, sum, monthKey, plural, daysBetween, clamp, pageMenu, statLine } from '../ui.js';
 import { agendaOn, nextEvent, upcomingDeadlines, overdueItems, isMine, toggleTask, addTask, habitStatus, habitScheduled, setHabitCount, checkinOn, sleepOn, setCheckin, setSleepHours, addWater, projectProgress, goalProgress, moduleOn, ceoPerson, personName, nowHM } from '../model.js';
 
 export const title = 'Сегодня';
@@ -20,6 +21,11 @@ let showRest = false;    // раскрыт ли список остальных 
 let habitsEdit = false;  // режим правки привычек (крестики)
 let checkinOpen = false; // раскрыт ли полный чек-ин
 let adviceBusy = false;  // идёт запрос совета дня
+// Режим главной: «Планы» (блоки дня) или «Ретро» (итоги дня: чем день полезен и что ещё сделать). Запоминается на устройстве.
+const MODE_KEY = 'ultimate_today_mode';
+let todayMode = (() => { try { return localStorage.getItem(MODE_KEY) === 'retro' ? 'retro' : 'plan'; } catch { return 'plan'; } })();
+let retroFactsOpen = false;   // раскрыт ли список фактов «из чего собрано»
+let retroErr = '';            // последняя ошибка сборки ретро
 const ADVICE_KEY = 'ultimate_advice';
 // Цитата дня: из заметок с пометкой «цитата» (motivation.ceoPool), пока их нет — встроенные примеры. Тап — следующая.
 const QUOTE_KEY = 'ultimate_quote_i';
@@ -55,6 +61,72 @@ export function parseQuick(raw, d) {
   else if (/\s+инбокс$/i.test(title)) { date = null; title = title.replace(/\s+инбокс$/i, ''); }
   else if (/\s+бессрочно$/i.test(title)) { date = null; timeless = true; title = title.replace(/\s+бессрочно$/i, ''); }
   return { title, priority, date, timeless };
+}
+
+// ---------- Ретро дня ----------
+const SRC_ICON = { 'задачи': 'check', 'проекты': 'folder', 'заметки': 'pen', 'идеи': 'zap', 'чаты': 'send', 'обучение': 'book', 'база знаний': 'book', 'привычки': 'repeat', 'тренировки': 'activity', 'рефлексия': 'moon' };
+function retroView(d) {
+  const r = retroOn(d);
+  const facts = collectDay(d);
+  const nFacts = facts.work.length + facts.personal.length;
+  const busy = retroBusy();
+  const stale = r && nFacts && retroStale(d);
+  const ai = aiReady();
+  const list = (xs, cls = '') => (xs && xs.length ? `<ul class="retro-list ${cls}">${xs.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '<div class="tiny faint">—</div>');
+  const sect = (label, xs, cls = '') => `<div class="retro-sect"><div class="retro-k">${esc(label)}</div>${list(xs, cls)}</div>`;
+  const res = r?.result;
+  const when = r ? new Date(r.at) : null;
+  const whenTxt = when ? `${when.getHours().toString().padStart(2, '0')}:${when.getMinutes().toString().padStart(2, '0')}` : '';
+  const factsHtml = `<div class="card retro-facts">
+      <div class="section-title"><h2>${icon('list')} Из чего собрано</h2><button type="button" class="link" data-retro-facts>${retroFactsOpen ? 'свернуть' : `${nFacts} ${plural(nFacts, 'факт', 'факта', 'фактов')}`}</button></div>
+      ${retroFactsOpen ? `${facts.work.length ? `<div class="retro-k">Работа</div><ul class="retro-list plain">${facts.work.map(f => `<li><span class="tiny muted">${icon(SRC_ICON[f.src] || 'info')} ${esc(f.src)}</span> ${esc(f.t)}</li>`).join('')}</ul>` : ''}
+        ${facts.personal.length ? `<div class="retro-k" style="margin-top:8px">Личное</div><ul class="retro-list plain">${facts.personal.map(f => `<li><span class="tiny muted">${icon(SRC_ICON[f.src] || 'info')} ${esc(f.src)}</span> ${esc(f.t)}</li>`).join('')}</ul>` : ''}
+        ${facts.context.length ? `<div class="retro-k" style="margin-top:8px">Контекст</div><ul class="retro-list plain faint">${facts.context.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+        ${!nFacts && !facts.context.length ? '<div class="small muted">За сегодня пока ничего не записано.</div>' : ''}
+        <div class="tiny faint" style="margin-top:8px">Берётся из задач, проектов, заметок, итогов разбора чатов, обучения, привычек и рефлексии за сегодня.</div>` : `<div class="tiny muted">Задачи ${facts.counts.done}, заметки ${facts.counts.notes}${facts.counts.study ? `, обучение ${fmtMinutes(facts.counts.study)}` : ''}${facts.counts.open ? `, не сделано из плана ${facts.counts.open}` : ''}</div>`}
+    </div>`;
+  const headCard = `<div class="card retro-head">
+      <div class="row between top" style="gap:12px">
+        <div class="grow">
+          <div class="section-title" style="margin-bottom:6px"><h2>${icon('moon')} Польза дня</h2></div>
+          ${res?.verdict ? `<div class="retro-verdict">${esc(res.verdict)}</div>` : r ? '' : busy ? '<div class="small muted">Собираю ретро: смотрю задачи, заметки, чаты и обучение за день…</div>' : ai ? `<div class="small muted">${nFacts ? 'Помощник разложит день по полкам: работа и личное, что получилось и что ещё можно сделать.' : 'За сегодня пока нет фактов. Закройте задачу, сделайте заметку или разберите чаты — и будет что подытожить.'}</div>` : '<div class="small muted">Ретро собирает локальная модель на Mac вечером; здесь оно появится после синхронизации. Ниже — факты дня с этого устройства.</div>'}
+          <div class="row wrap tiny muted" style="gap:8px;margin-top:10px;align-items:center">
+            ${r ? `<span>собрано в ${whenTxt}</span>` : ''}
+            ${stale ? '<span class="pill warn">появились новые факты</span>' : ''}
+            ${ai ? `<button type="button" class="btn sm ${r ? 'secondary' : ''}" data-retro-build ${busy || !nFacts ? 'disabled' : ''}>${icon('zap')} ${busy ? 'Собираю…' : r ? 'Обновить ретро' : 'Собрать ретро'}</button>` : ''}
+            ${retroErr ? `<span class="bad">${esc(retroErr)}</span>` : ''}
+          </div>
+        </div>
+        ${res?.score ? `<div class="retro-score">${ring(res.score * 10, { size: 84, stroke: 8, label: String(res.score), sub: 'из 10' })}</div>` : ''}
+      </div>
+    </div>`;
+  if (!res) return `<div class="retro stack">${headCard}${factsHtml}</div>`;
+  const more = res.more || [];
+  return `<div class="retro stack">
+    ${headCard}
+    <div class="retro-grid">
+      <div class="card retro-col">
+        <div class="section-title"><h2>${icon('briefcase')} Работа</h2></div>
+        ${sect('Сделано', res.work.done, 'done')}
+        ${sect('Стало лучше', res.work.better, 'good')}
+        ${sect('Улучшить', res.work.improve, 'warn')}
+      </div>
+      <div class="card retro-col">
+        <div class="section-title"><h2>${icon('heart')} Личное</h2></div>
+        ${sect('Узнала', res.personal.learned)}
+        ${sect('Разобрала', res.personal.sorted)}
+        ${sect('Сделала', res.personal.did, 'done')}
+      </div>
+    </div>
+    <div class="card">
+      <div class="section-title"><h2>${icon('target')} Что ещё можно сделать сегодня</h2><span class="tiny muted">чтобы день стал полезнее</span></div>
+      ${more.length ? `<div class="list">${more.map(m => { const has = db.all('tasks').some(t => !t.done && t.title.toLowerCase() === String(m.text).toLowerCase()); return `<div class="list-item">
+          <div class="main"><div class="title">${esc(m.text)}</div>${m.why ? `<div class="sub">${esc(m.why)}</div>` : ''}</div>
+          ${has ? `<span class="pill good">${icon('check')} в задачах</span>` : `<button type="button" class="btn sm secondary" data-retro-task data-title="${esc(m.text)}" data-notes="${esc(m.why || '')}">${icon('plus')} в задачи</button>`}
+        </div>`; }).join('')}</div>` : '<div class="empty-row"><span>Модель не нашла, что добавить: день закрыт.</span></div>'}
+    </div>
+    ${factsHtml}
+  </div>`;
 }
 
 const minutesUntil = (hm) => { const [h, m] = hm.split(':').map(Number); const n = new Date(); return h * 60 + m - (n.getHours() * 60 + n.getMinutes()); };
@@ -353,14 +425,33 @@ export async function render(root, { navigate }) {
         ${status}
       </div>
       <div class="actions">
+        <div class="seg today-seg" role="tablist" aria-label="Режим главной"><button type="button" role="tab" class="${todayMode === 'plan' ? 'active' : ''}" aria-selected="${todayMode === 'plan'}" data-mode="plan">${icon('sun')} Планы</button><button type="button" role="tab" class="${todayMode === 'retro' ? 'active' : ''}" aria-selected="${todayMode === 'retro'}" data-mode="retro">${icon('moon')} Ретро</button></div>
         <button class="btn" data-capture>${icon('plus')} Записать</button>
-        ${pageMenu([{ label: 'Дневник', action: 'go-journal', icon: 'pen' }, { label: 'План на день', action: 'go-plan', icon: 'calendar' }, { label: 'Настроить страницу', action: 'customize', icon: 'sliders' }])}
+        ${pageMenu([{ label: 'Дневник', action: 'go-journal', icon: 'pen' }, { label: 'План на день', action: 'go-plan', icon: 'calendar' }, todayMode === 'plan' ? { label: 'Настроить страницу', action: 'customize', icon: 'sliders' } : null])}
       </div>
     </div>
-    ${composeBlocks('today', blocks)}
+    ${todayMode === 'retro' ? retroView(d) : composeBlocks('today', blocks)}
   </div>`;
   const view = root.firstElementChild;
   bindCustomize(view, 'today', blocks);
+  // ---------- режим «Планы / Ретро» ----------
+  const startRetro = async () => {
+    if (retroBusy()) return;
+    retroErr = '';
+    try { await buildRetro(d); }
+    catch (e) { retroErr = String(e.message || e); render(root, { navigate }); }
+  };
+  on(view, 'click', '[data-mode]', (e, b) => {
+    const m = b.dataset.mode === 'retro' ? 'retro' : 'plan';
+    if (m === todayMode) return;
+    todayMode = m; try { localStorage.setItem(MODE_KEY, m); } catch {}
+    render(root, { navigate });
+    // Первый заход в ретро: если модель под рукой и ретро за сегодня ещё нет — собрать сразу
+    if (m === 'retro' && aiReady() && !retroOn(d) && !retroBusy()) { const f = collectDay(d); if (f.work.length + f.personal.length) startRetro(); }
+  });
+  on(view, 'click', '[data-retro-build]', () => { startRetro(); render(root, { navigate }); });
+  on(view, 'click', '[data-retro-facts]', () => { retroFactsOpen = !retroFactsOpen; render(root, { navigate }); });
+  on(view, 'click', '[data-retro-task]', (e, b) => { const t = addTask({ title: b.dataset.title, notes: b.dataset.notes || '', date: d, tags: ['ретро'] }); if (t) { toast('Задача на сегодня добавлена'); render(root, { navigate }); } });
 
   // ---------- события ----------
   on(view, 'click', '[data-care-task]', (e, b) => { const t = addTask({ title: b.dataset.title, notes: b.dataset.notes || '', date: d, tags: ['чаты', 'забота'] }); if (t) toast('Задача на сегодня добавлена'); });

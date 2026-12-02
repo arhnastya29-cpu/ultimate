@@ -843,3 +843,24 @@ input + .mic-btn { margin: -38px 6px 8px auto; height: 30px; }
 
 .mic-btn.wait, .cap-mic.wait { border-color: var(--warn); }
 .mic-btn.wait .mic-dot, .cap-mic.wait .cap-mic-ico { background: var(--warn); animation: cap-pulse 2s ease-in-out infinite; }
+
+/* ---------- Ретро дня (главная, режим «Ретро») ---------- */
+.today-seg { align-self: center; }
+.today-seg button { display: inline-flex; align-items: center; gap: 6px; }
+.today-seg button svg { width: 15px; height: 15px; }
+.retro-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 860px) { .retro-grid { grid-template-columns: 1fr; } .today-seg { width: 100%; display: flex; } .today-seg button { flex: 1; justify-content: center; } }
+.retro-verdict { font-size: 16px; line-height: 1.4; font-weight: 600; text-wrap: pretty; }
+.retro-score { flex: none; }
+.retro-sect + .retro-sect { margin-top: 12px; }
+.retro-k { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--fg-2, var(--mute)); margin-bottom: 6px; }
+.retro-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.retro-list li { position: relative; padding-left: 18px; font-size: 14px; line-height: 1.4; }
+.retro-list li::before { content: ''; position: absolute; left: 4px; top: .6em; width: 6px; height: 6px; border-radius: 50%; background: var(--mute); }
+.retro-list.done li::before { background: var(--tone-good, var(--good, #2fa36b)); }
+.retro-list.good li::before { background: var(--acc, var(--accent)); }
+.retro-list.warn li::before { background: var(--tone-warn, var(--warn, #d9a21b)); }
+.retro-list.plain li { font-size: 13px; }
+.retro-list.plain li .tiny { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; }
+.retro-list.plain li .tiny svg { width: 12px; height: 12px; }
+.retro-list.faint li { color: var(--mute); }

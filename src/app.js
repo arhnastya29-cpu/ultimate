@@ -301,6 +301,7 @@ db.subscribe((col) => {
 
 window.addEventListener('hashchange', () => renderPage(false));
 window.addEventListener('ultimate:tg', () => { if (current?.id === 'today') { clearTimeout(rerenderTimer); rerenderTimer = setTimeout(() => renderPage(false), 30); } });   // переписка подгрузилась — обновить блок на главной
+window.addEventListener('ultimate:retro', () => { if (current?.id === 'today') { clearTimeout(rerenderTimer); rerenderTimer = setTimeout(() => renderPage(false), 30); } });   // ретро дня собрано/идёт — обновить главную
 window.addEventListener('ultimate:ai', () => { clearTimeout(rerenderTimer); rerenderTimer = setTimeout(() => renderPage(false), 30); });   // доступность помощника изменилась — обновить карточки
 window.addEventListener('resize', () => moveIndicator(current?.id));
 if (document.fonts?.ready) document.fonts.ready.then(() => moveIndicator(current?.id));
@@ -331,6 +332,7 @@ paintSkeleton();
   import('./whoop.js').then(m => m.autoSync()).catch(() => {});
   if (moduleState('chats') !== 'off') import('./tg-ai.js').then(m => m.startChatsWatch()).catch(() => {});   // на Mac: подгрузка переписки и авторазбор
   import('./note-ai.js').then(m => m.startNotesWatch()).catch(() => {});   // разбор ждущих заметок там, где есть модель
+  import('./retro.js').then(m => m.scheduleRetro()).catch(() => {});   // ретро дня вечером само (там, где есть модель)
   if (moduleState('kb') !== 'off') import('./learn-ai.js').then(m => m.scheduleTopicsRun()).catch(() => {});   // темы для разбора раз в день (Mac)
   if (moduleState('signals') !== 'off' && db.all('signalSources').length) import('./signals-ai.js').then(m => { m.scheduleMorningRun(); m.startSignalsWatch(); }).catch(() => {});
   initAiPanel();
