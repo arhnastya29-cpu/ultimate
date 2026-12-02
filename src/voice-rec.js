@@ -119,20 +119,50 @@ function audioSeconds(file) {
     } catch { resolve(null); }
   });
 }
+// Читает файл целиком и проверяет, что прочитано столько байт, сколько заявлено. На iPhone файл из Диктофона
+// иногда приходит обрезанным (ровно 64 КБ: не скачанная из iCloud запись или сбой чтения) — такой m4a без
+// атома moov не распознать, поэтому лучше сразу сказать об этом, чем отправлять обрезок на компьютер.
+async function readWhole(file) {
+  const tries = [
+    () => file.arrayBuffer(),
+    () => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error || new Error('FileReader')); r.readAsArrayBuffer(file); }),
+    () => new Response(file).arrayBuffer(),
+  ];
+  let bytes = null;
+  for (const t of tries) {
+    try { bytes = new Uint8Array(await t()); } catch { continue; }
+    if (bytes.length === file.size) break;
+  }
+  if (!bytes || bytes.length !== file.size) throw new Error(`Файл прочитан не полностью (${bytes ? bytes.length : 0} из ${file.size} байт). Откройте запись в Диктофоне, чтобы она скачалась из iCloud, и попробуйте снова`);
+  return bytes;
+}
+// m4a/mp4 без атома moov (у Диктофона он в конце файла) — неполный файл; ищем «moov» в последних и первых 2 МБ
+function looksComplete(bytes, mime, name) {
+  const mp4 = /mp4|m4a|aac|quicktime/i.test(mime) || /\.(m4a|mp4|aac|mov)$/i.test(name || '');
+  if (!mp4 || bytes.length < 16) return true;
+  const has = (u8) => { for (let i = 0; i + 4 <= u8.length; i++) if (u8[i] === 0x6d && u8[i + 1] === 0x6f && u8[i + 2] === 0x6f && u8[i + 3] === 0x76) return true; return false; };
+  const span = 2 * 1024 * 1024;
+  return has(bytes.subarray(Math.max(0, bytes.length - span))) || has(bytes.subarray(0, Math.min(bytes.length, span)));
+}
+const mimeByName = (name) => ({ m4a: 'audio/mp4', mp4: 'audio/mp4', aac: 'audio/aac', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg', webm: 'audio/webm', caf: 'audio/x-caf' })[String(name || '').split('.').pop().toLowerCase()] || 'audio/mp4';
 export async function uploadFile(file, { onProgress } = {}) {
   if (st.active || st.stopping) throw new Error('Сначала остановите текущую запись');
   if (!vaultId()) throw new Error('Включите синхронизацию в Настройках: запись уходит в то же облако, под тем же паролем');
   if (!file || !file.size) throw new Error('Файл пустой');
   if (file.size > MAX_FILE) throw new Error('Файл больше 25 МБ (примерно 40 минут). Разделите запись в Диктофоне на части и загрузите по очереди');
   stopPolling();
+  const mime = file.type || mimeByName(file.name);
+  onProgress?.('Читаю файл…');
+  const bytes = await readWhole(file);
+  if (!looksComplete(bytes, mime, file.name)) throw new Error(`Файл неполный (${Math.round(file.size / 1024)} КБ, нет заголовка записи). Откройте запись в Диктофоне, дождитесь загрузки из iCloud и попробуйте снова`);
   const seconds = await audioSeconds(file);
-  st = { ...fresh(), sessionId: uid(), startedAt: new Date().toISOString(), seconds: seconds || 0, mime: file.type || 'audio/mp4', uploading: true };
+  st = { ...fresh(), sessionId: uid(), startedAt: new Date().toISOString(), seconds: seconds || 0, mime, uploading: true };
   logUpsert({ sessionId: st.sessionId, startedAt: st.startedAt, stoppedAt: st.startedAt, seconds: seconds || 0, file: file.name });
   try { localStorage.setItem(LAST_KEY, JSON.stringify({ sessionId: st.sessionId, startedAt: st.startedAt })); } catch {}
   emit();
   try {
     onProgress?.('Шифрую файл…');
-    const enc = await encryptBytes(new Uint8Array(await file.arrayBuffer()));
+    const enc = await encryptBytes(bytes);
     onProgress?.('Отправляю на компьютер…');
     await supa('voice_chunks', { method: 'POST', body: { id: `${st.sessionId}-0`, vault_id: vaultId(), session_id: st.sessionId, seq: 0, kind: 'audio', mime: st.mime, seconds: seconds || null, blob: enc }, prefer: 'return=minimal' });
     await supa('voice_chunks', { method: 'POST', body: { id: `${st.sessionId}-1`, vault_id: vaultId(), session_id: st.sessionId, seq: 1, kind: 'stop' }, prefer: 'return=minimal' });
