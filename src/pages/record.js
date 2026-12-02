@@ -27,6 +27,7 @@ function view() {
       <div class="rec-timer">${live || st.sessionId ? mmss(st.seconds || Math.round((s?.seconds || 0))) : '00:00'}</div>
       <div class="small muted">${st.uploading ? 'Загружаю файл…' : st.stopping ? 'Отправляю последние куски…' : st.active ? `Слушаю · отправлено ${st.sent}${st.queued ? `, в очереди ${st.queued}` : ''}` : st.sessionId ? (st.sent && !s ? 'Файл отправлен, жду компьютер' : 'Запись остановлена') : 'Нажмите, чтобы начать. Телефон можно положить на стол; экран должен оставаться включённым.'}</div>
       ${st.error ? `<div class="small bad">${esc(st.error)}</div>` : ''}
+      ${s?.error ? `<div class="small bad">${esc(s.error)}</div>` : ''}
       ${worker}
       ${!live && st.sessionId ? `<div class="row wrap" style="gap:8px;margin-top:8px;justify-content:center"><button type="button" class="btn sm secondary" data-action="rec-new">${icon('plus')} Новая запись</button></div>` : ''}
       ${!live ? `<div class="rec-upload"><label class="btn sm secondary" style="cursor:pointer">${icon('upload')} Загрузить запись из Диктофона<input type="file" accept="audio/*,.m4a,.mp3,.wav,.ogg,.webm" data-rec-file hidden ${st.uploading ? 'disabled' : ''}></label><div class="tiny muted" style="margin-top:6px">Если экран телефона должен быть выключен: запишите разговор в «Диктофоне», затем откройте файл здесь через «Поделиться» или выберите его. Компьютер разберёт его так же, как живую запись.</div>${st.uploading ? `<div class="tiny accent" style="margin-top:4px">${esc(uploadNote || 'Отправляю…')}</div>` : ''}</div>` : ''}
@@ -102,7 +103,7 @@ function historyView() {
     const st = histStatus.get(r.sessionId);
     return `<div class="rec-hist is-pending">
       <div class="row between top" style="gap:8px"><span class="rec-hist-title muted">${r.stopped ? 'Запись без итога' : 'Прерванная запись'}</span><span class="tiny faint" style="white-space:nowrap">${when}${dur}</span></div>
-      <div class="tiny muted">${st ? (st.status === 'done' ? 'Компьютер закончил, но заметки нет — возможно, разговор был пустой' : `Компьютер: ${st.status === 'processing' ? 'разбирает' : 'слушает'}${st.transcript ? ` · «${esc(String(st.transcript).slice(0, 120))}»` : ''}`) : 'Итог ещё не пришёл с компьютера: он появится здесь и в Заметках, когда компьютер обработает запись'}</div>
+      <div class="tiny ${st?.error ? 'bad' : 'muted'}">${st ? (st.error ? esc(st.error) : st.status === 'done' ? 'Компьютер закончил, но заметки нет — возможно, разговор был пустой' : `Компьютер: ${st.status === 'processing' ? 'разбирает' : 'слушает'}${st.transcript ? ` · «${esc(String(st.transcript).slice(0, 120))}»` : ''}`) : 'Итог ещё не пришёл с компьютера: он появится здесь и в Заметках, когда компьютер обработает запись'}</div>
       <div class="row wrap" style="gap:6px;margin-top:6px"><button type="button" class="chip xs" data-action="rh-check" data-id="${esc(r.sessionId)}">${icon('refresh')} проверить</button><button type="button" class="chip xs ncard-del" data-action="rh-forget" data-id="${esc(r.sessionId)}" style="margin-left:auto">${icon('x')} убрать</button></div>
     </div>`;
   }).join('');
