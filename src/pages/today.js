@@ -11,7 +11,7 @@ import { whoopOn, recoveryClass, recoveryWord, whoopUsed } from '../whoop.js';
 import { tgData, waitingForMe, quietContacts, chatLink, lastSummary } from '../tg.js';
 import { cleanDigest, titleOf } from '../signals.js';
 import { topicCard } from './learn-topics.js';
-import { retroOn, collectDay, buildRetro, isBuilding as retroBusy, isStale as retroStale } from '../retro.js';
+import { retroOn, collectDay, buildRetro, retroDay, dayEndHour, isBuilding as retroBusy, isStale as retroStale } from '../retro.js';
 import { esc, icon, today, addDays, fmtDate, fmtDateLong, fmtMinutes, fmtNum, fmtMoney, progressBar, checkBtn, ring, on, toast, weekDays, lastNDays, sum, monthKey, plural, daysBetween, clamp, pageMenu, statLine } from '../ui.js';
 import { agendaOn, nextEvent, upcomingDeadlines, overdueItems, isMine, toggleTask, addTask, habitStatus, habitScheduled, setHabitCount, checkinOn, sleepOn, setCheckin, setSleepHours, addWater, projectProgress, goalProgress, moduleOn, ceoPerson, personName, nowHM } from '../model.js';
 
@@ -88,7 +88,7 @@ function retroView(d) {
   const headCard = `<div class="card retro-head">
       <div class="row between top" style="gap:12px">
         <div class="grow">
-          <div class="section-title" style="margin-bottom:6px"><h2>${icon('moon')} Польза дня</h2></div>
+          <div class="section-title" style="margin-bottom:6px"><h2>${icon('moon')} Польза дня</h2>${d !== today() ? `<span class="pill" title="До ${dayEndHour()}:00 ретро показывает прошедший день">за вчера, ${esc(fmtDate(d, { relative: false }))}</span>` : ''}</div>
           ${res?.verdict ? `<div class="retro-verdict">${esc(res.verdict)}</div>` : r ? '' : busy ? '<div class="small muted">Собираю ретро: смотрю задачи, заметки, чаты и обучение за день…</div>' : ai ? `<div class="small muted">${nFacts ? 'Помощник разложит день по полкам: работа и личное, что получилось и что ещё можно сделать.' : 'За сегодня пока нет фактов. Закройте задачу, сделайте заметку или разберите чаты — и будет что подытожить.'}</div>` : '<div class="small muted">Ретро собирает локальная модель на Mac вечером; здесь оно появится после синхронизации. Ниже — факты дня с этого устройства.</div>'}
           <div class="row wrap tiny muted" style="gap:8px;margin-top:10px;align-items:center">
             ${r ? `<span>собрано в ${whenTxt}</span>` : ''}
@@ -134,6 +134,7 @@ const minutesUntil = (hm) => { const [h, m] = hm.split(':').map(Number); const n
 export async function render(root, { navigate }) {
   const s = db.settings();
   const d = today();
+  const rd = retroDay();   // день для ретро: до dayEndHour (7:00) — вчера
   const hour = new Date().getHours();
   const week = weekDays(d);
   const two = lastNDays(14, d);
@@ -430,7 +431,7 @@ export async function render(root, { navigate }) {
         ${pageMenu([{ label: 'Дневник', action: 'go-journal', icon: 'pen' }, { label: 'План на день', action: 'go-plan', icon: 'calendar' }, todayMode === 'plan' ? { label: 'Настроить страницу', action: 'customize', icon: 'sliders' } : null])}
       </div>
     </div>
-    ${todayMode === 'retro' ? retroView(d) : composeBlocks('today', blocks)}
+    ${todayMode === 'retro' ? retroView(rd) : composeBlocks('today', blocks)}
   </div>`;
   const view = root.firstElementChild;
   bindCustomize(view, 'today', blocks);
@@ -438,7 +439,7 @@ export async function render(root, { navigate }) {
   const startRetro = async () => {
     if (retroBusy()) return;
     retroErr = '';
-    try { await buildRetro(d); }
+    try { await buildRetro(rd); }
     catch (e) { retroErr = String(e.message || e); render(root, { navigate }); }
   };
   on(view, 'click', '[data-mode]', (e, b) => {
@@ -447,7 +448,7 @@ export async function render(root, { navigate }) {
     todayMode = m; try { localStorage.setItem(MODE_KEY, m); } catch {}
     render(root, { navigate });
     // Первый заход в ретро: если модель под рукой и ретро за сегодня ещё нет — собрать сразу
-    if (m === 'retro' && aiReady() && !retroOn(d) && !retroBusy()) { const f = collectDay(d); if (f.work.length + f.personal.length) startRetro(); }
+    if (m === 'retro' && aiReady() && !retroOn(rd) && !retroBusy()) { const f = collectDay(rd); if (f.work.length + f.personal.length) startRetro(); }
   });
   on(view, 'click', '[data-retro-build]', () => { startRetro(); render(root, { navigate }); });
   on(view, 'click', '[data-retro-facts]', () => { retroFactsOpen = !retroFactsOpen; render(root, { navigate }); });

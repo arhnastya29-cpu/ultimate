@@ -9,25 +9,37 @@
 import { db } from './db.js';
 import { askPlain, aiReady } from './ai.js';
 import * as tg from './tg.js';
-import { today, fmtMinutes } from './ui.js';
+import { today, addDays, fmtMinutes } from './ui.js';
 import { isMine, personName, habitStatus, habitScheduled, checkinOn, sleepOn } from './model.js';
 
 const cut = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 const dayOf = (iso) => String(iso || '').slice(0, 10);
-const sameDay = (iso, d) => dayOf(iso) === d || (iso && !isNaN(new Date(iso)) && new Date(new Date(iso).getTime() - new Date(iso).getTimezoneOffset() * 60000).toISOString().slice(0, 10) === d);
+// Граница суток для ретро: день «заканчивается» в DAY_END (по умолчанию 7:00), чтобы итоги, заполненные ночью,
+// относились к прошедшему дню. settings.dayEndHour переопределяет час.
+export const dayEndHour = () => { const h = Number(db.settings().dayEndHour); return Number.isFinite(h) && h >= 0 && h < 12 ? h : 7; };
+export const retroDay = (now = new Date()) => (now.getHours() < dayEndHour() ? addDays(today(), -1) : today());
+// Логический день метки времени: всё, что случилось до DAY_END, считается прошедшим днём.
+const logicalDay = (iso) => {
+  if (!iso) return '';
+  const t = new Date(iso);
+  if (isNaN(t)) return dayOf(iso);
+  if (t.getHours() < dayEndHour()) t.setDate(t.getDate() - 1);
+  return new Date(t.getTime() - t.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+};
+const sameDay = (iso, d) => !!iso && (String(iso).length <= 10 ? dayOf(iso) === d : logicalDay(iso) === d);
 const parseJson = (raw) => { const m = String(raw || '').match(/\{[\s\S]*\}/); if (!m) return null; try { return JSON.parse(m[0]); } catch { return null; } };
 const arr = (x) => (Array.isArray(x) ? x.map(v => (typeof v === 'string' ? v : v?.text || v?.title || JSON.stringify(v))).map(v => cut(v, 200)).filter(Boolean) : []);
 const emit = () => window.dispatchEvent(new Event('ultimate:retro'));
 
 export const retroId = (d) => `retro_${d}`;
-export const retroOn = (d = today()) => db.get('retros', retroId(d)) || null;
+export const retroOn = (d = retroDay()) => db.get('retros', retroId(d)) || null;
 
 let busy = false;
 export const isBuilding = () => busy;
 
 // ---------- факты дня ----------
 // Возвращает { work: [{t, src}], personal: [{t, src}], context: [строки], counts: {...} } — t: факт, src: раздел.
-export function collectDay(d = today()) {
+export function collectDay(d = retroDay()) {
   const work = [], personal = [], context = [];
   const W = (t, src) => { if (t) work.push({ t: cut(t, 220), src }); };
   const P = (t, src) => { if (t) personal.push({ t: cut(t, 220), src }); };
@@ -58,7 +70,7 @@ export function collectDay(d = today()) {
   }
 
   // Заметки за сегодня: встречи, инсайты, идеи, записи из Telegram («Задачи»), голосовые
-  const notes = db.all('notes').filter(n => (n.date === d || sameDay(n.createdAt, d)) && !n.tgDigest);
+  const notes = db.all('notes').filter(n => (n.createdAt ? sameDay(n.createdAt, d) : n.date === d) && !n.tgDigest);
   for (const n of notes.slice(0, 25)) {
     const body = cut(n.aiReviewedAt ? n.body : (n.rawText || n.body), 160);
     const t = `${cut(n.title, 90)}${body && body !== cut(n.title, 90) ? ` — ${body}` : ''}`;
@@ -196,7 +208,7 @@ function normalize(r) {
 }
 
 // Собрать ретро за день: факты → модель → запись retros (синхронизируется). Возвращает запись.
-export async function buildRetro(d = today(), { signal } = {}) {
+export async function buildRetro(d = retroDay(), { signal } = {}) {
   if (busy) return null;
   if (!aiReady()) throw new Error('Помощник не подключён: ретро собирает локальная модель на Mac');
   const facts = collectDay(d);
@@ -214,7 +226,7 @@ export async function buildRetro(d = today(), { signal } = {}) {
 }
 
 // Ретро устарело, если после него появились новые факты (сделанные задачи, заметки, разбор чатов)
-export function isStale(d = today()) {
+export function isStale(d = retroDay()) {
   const r = retroOn(d); if (!r) return true;
   const f = collectDay(d);
   return (f.work.length + f.personal.length) !== ((r.facts?.work || 0) + (r.facts?.personal || 0));
@@ -225,8 +237,8 @@ let autoTimer = null;
 export async function autoRetro() {
   const s = db.settings();
   if (s.retroAuto === false || busy || !aiReady()) return null;
-  const d = today(); const hour = new Date().getHours();
-  if (hour < Number(s.eveningFrom ?? 18)) return null;
+  const d = retroDay(); const hour = new Date().getHours();
+  if (hour >= dayEndHour() && hour < Number(s.eveningFrom ?? 18)) return null;   // ночь до dayEndHour — ещё «вечер» прошлого дня
   const r = retroOn(d);
   if (r && (!isStale(d) || Date.now() - new Date(r.at).getTime() < 2 * 3600 * 1000)) return null;
   try { return await buildRetro(d); } catch (e) { console.warn('autoRetro', e); return null; }
