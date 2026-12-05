@@ -74,3 +74,16 @@ details.kb-filter > summary svg { width: 14px; height: 14px; }
 .lt-link a { font-size: 13.5px; }
 .lt-link a svg { width: 13px; height: 13px; vertical-align: -2px; }
 .lt-today .lt-card { margin: 0; }
+
+/* ---------- Английский сегодня ---------- */
+.en-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.en-card { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; background: var(--bg); cursor: pointer; transition: border-color .2s var(--ease), transform .2s var(--ease); }
+.en-card:hover { border-color: var(--accent); }
+.en-card.is-open { grid-column: 1 / -1; cursor: default; }
+.en-card.is-rated { opacity: .7; }
+.en-front { font-weight: 600; font-size: 16px; color: var(--fg); line-height: 1.35; }
+.en-back { margin-top: 8px; font-size: 15px; color: var(--accent); }
+.en-example { margin-top: 6px; font-size: 13.5px; font-style: italic; color: var(--fg-2); line-height: 1.5; }
+.en-note { margin-top: 6px; display: flex; gap: 6px; align-items: flex-start; }
+.en-note svg { width: 13px; height: 13px; flex-shrink: 0; margin-top: 2px; color: var(--accent); }
+.chip.xs.good { color: var(--good); border-color: var(--good); }

@@ -5,6 +5,7 @@ import { esc, icon, modal, field, formRow, toast, on, fmtDate, sortBy, plural, s
 import { researchList, researchMeta, bindResearch } from './kb-research.js';
 import { section as researchSection, ensureSection as ensureResearch, isResearchPage } from '../research.js';
 import { topicsView, bindTopics } from './learn-topics.js';
+import { englishView, bindEnglish } from './learn-english.js';
 
 export const title = 'База знаний';
 
@@ -122,6 +123,7 @@ export async function render(root, { params = {}, internal = false, navigate = n
     root.innerHTML = `<div>
       <div class="page-head"><div><div class="eyebrow">Знания</div><h1>База знаний</h1></div></div>
       ${tabsHtml}
+      <div class="lt-wrap" data-en>${englishView()}</div>
       <div class="lt-wrap" data-lt>${topicsView()}</div>
       <div class="hb-sub kb-learn" data-kb-learn></div>
     </div>`;
@@ -129,9 +131,14 @@ export async function render(root, { params = {}, internal = false, navigate = n
     const ltBox = root.querySelector('[data-lt]');
     const ltRerender = () => { if (ltBox?.isConnected) ltBox.innerHTML = topicsView(); };
     bindTopics(ltBox, ltRerender);
+    const enBox = root.querySelector('[data-en]');
+    const enRerender = () => { if (enBox?.isConnected) enBox.innerHTML = englishView(); };
+    bindEnglish(enBox, enRerender);
     const onLearn = () => ltRerender();
+    const onEnglish = () => enRerender();
     window.addEventListener('ultimate:learn', onLearn);
-    learnCleanup = () => window.removeEventListener('ultimate:learn', onLearn);
+    window.addEventListener('ultimate:english', onEnglish);
+    learnCleanup = () => { window.removeEventListener('ultimate:learn', onLearn); window.removeEventListener('ultimate:english', onEnglish); };
     const mod = await import('./learning.js');
     const sub = root.querySelector('[data-kb-learn]');
     if (sub) { const c = await mod.render(sub, { params: { tab: params.lt }, navigate }); const prev = learnCleanup; learnCleanup = () => { prev?.(); c?.(); }; }

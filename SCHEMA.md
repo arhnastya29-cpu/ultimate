@@ -31,7 +31,7 @@ export async function render(root, { params, navigate, page }) {
 | `learningAreas` | `name, color (css var или hex), icon (emoji), description, weeklyMinutesTarget` |
 | `learningItems` | `areaId, title, type: 'course'\|'book'\|'article'\|'video'\|'practice'\|'other', status: 'planned'\|'active'\|'done', progress 0-100, url, notes` |
 | `studySessions` | `areaId, itemId?, date, minutes, notes` |
-| `flashcards` | `areaId, front, back, example, due (date), interval (дни), ease (2.5), reps, lapses` |
+| `flashcards` | `areaId, front, back, example, due (date), interval (дни), ease (2.5), reps, lapses`; английские (от `english-ai.js`) ещё `lang: 'en', kind: 'word'\|'phrase'\|'sentence', note, date (день порции), source: 'ai'\|'seed'` |
 | `goals` | `title, description, areaKey: 'career'\|'health'\|'learning'\|'finance'\|'relations'\|'personal', horizon: 'year'\|'quarter'\|'month', deadline (date|null), status: 'active'\|'done'\|'paused', keyResults: [{id,title,done}], progress 0-100 (если нет KR — ручной)` |
 | `projects` | `name, description, status: 'idea'\|'active'\|'paused'\|'done', priority 1\|2\|3, deadline (date|null), progress 0-100, nextStep, link, tags: string[], notes, color, startedAt, finishedAt?, log: [{id, date, text}] (журнал событий, новые сверху)` |
 | `visionItems` | доска «Визуализация» (вкладка на странице целей): `type: 'image'\|'text', src (data URL JPEG, сжато до 1400px), w, h, caption, area?, order` |
