@@ -6,7 +6,7 @@
 //                              due, interval, ease, reps, lapses }
 import { db } from './db.js';
 import { askPlain, aiReady } from './ai.js';
-import { today } from './ui.js';
+import { today, addDays } from './ui.js';
 
 const AUTO_KEY = 'ultimate_english_auto';
 export const LEVELS = ['A2', 'B1', 'B2', 'C1'];
@@ -61,6 +61,31 @@ export const dueEnglish = (d = today()) => englishCards().filter(c => (c.due || 
 
 let busy = false;
 export const isBusy = () => busy;
+
+// Интервальное повторение (упрощённый SM-2, как в learning.js): again / hard / good / easy.
+export function scheduleCard(card, grade) {
+  let interval = Number(card.interval) || 0, ease = Number(card.ease) || 2.5, reps = Number(card.reps) || 0, lapses = Number(card.lapses) || 0;
+  if (grade === 'again') { interval = 1; lapses += 1; ease = Math.max(1.3, ease - 0.2); }
+  else if (grade === 'hard') { interval = Math.max(1, Math.round(interval * 1.2)); }
+  else if (grade === 'good') { interval = reps === 0 ? 1 : reps === 1 ? 3 : Math.round(interval * ease); }
+  else { interval = Math.round(Math.max(interval, 1) * ease * 1.3); ease += 0.15; }
+  interval = Math.max(1, interval);
+  return { interval, ease: Math.round(ease * 100) / 100, reps: reps + 1, lapses, due: addDays(today(), interval) };
+}
+
+// Своя карточка (слово из переписки, книги, встречи): если модель под рукой — сама переведёт и даст пример.
+export function addOwnCard(c) { const have = englishCards().find(x => norm(x.front) === norm(c.front)); if (have) return have; const r = addCard(c, 'own'); emit(); return r; }
+export async function explainWord(front, { signal } = {}) {
+  if (!aiReady()) return null;
+  const s = db.settings();
+  const level = LEVELS.includes(s.englishLevel) ? s.englishLevel : 'B1';
+  const raw = await askPlain(`Ты — преподаватель английского для русскоязычной ученицы уровня ${level}. Она встретила слово или фразу: «${cut(front, 120)}».
+Сделай карточку: front — это же слово в словарной форме (глагол с to, с нужным предлогом; если это целое предложение — оставь как есть, поправив только явные опечатки); back — точный перевод на русский (1–2 значения, самые нужные); example — живой пример на английском (6–12 слов) из рабочей или бытовой ситуации; note — одна короткая подсказка по-русски: сочетаемость, оттенок, с чем не путать; kind — word, phrase или sentence.
+Верни СТРОГО JSON: {"front":"…","back":"…","example":"…","note":"…","kind":"word"}`, { json: true, maxTokens: 400, signal });
+  const r = parseJson(raw);
+  if (!r || !r.back || !/[а-яё]/i.test(r.back)) return null;
+  return { front: /[a-z]/i.test(r.front || '') ? r.front : front, back: r.back, example: r.example || '', note: r.note || '', kind: r.kind };
+}
 
 function addCard(c, source) {
   const area = ensureEnglishArea();
