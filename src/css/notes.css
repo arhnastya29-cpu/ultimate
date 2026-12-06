@@ -75,3 +75,17 @@ details.nfilter > summary svg { width: 14px; height: 14px; }
 .ncard-foot .chip.xs { min-height: 30px; }
 .ncard-del:hover { color: var(--bad); border-color: var(--bad); }
 .ncard.is-pinned { border-left: 3px solid var(--good); }
+
+/* Блоки заметок (note-sort.js): полоса блоков, статус раскладки, лента по блокам */
+.nfolders { margin: 0 0 14px; }
+.nfolders-status { margin-top: 8px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.nfolders-status svg { width: 13px; height: 13px; color: var(--accent); }
+.nfolder { margin-bottom: 18px; }
+.nfolder-head { align-items: center; }
+.nfolder-title { background: none; border: 0; padding: 0; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; color: inherit; font: inherit; text-align: left; }
+.nfolder-title h2 { margin: 0; }
+.nfolder-title svg { width: 16px; height: 16px; color: var(--fg-3); }
+.nfolder.is-closed { margin-bottom: 10px; }
+.ncard .tag.nfold { background: var(--surface-3); color: var(--fg-2); }
+.ncard .tag.nfold.faint { opacity: .6; }
+.nfold-pick .chip { justify-content: flex-start; white-space: normal; text-align: left; min-height: 40px; }

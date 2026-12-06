@@ -332,6 +332,7 @@ paintSkeleton();
   import('./whoop.js').then(m => m.autoSync()).catch(() => {});
   if (moduleState('chats') !== 'off') import('./tg-ai.js').then(m => m.startChatsWatch()).catch(() => {});   // на Mac: подгрузка переписки и авторазбор
   import('./note-ai.js').then(m => m.startNotesWatch()).catch(() => {});   // разбор ждущих заметок там, где есть модель
+  import('./note-sort.js').then(m => m.startNoteSortWatch()).catch(() => {});   // раскладка заметок по блокам там, где есть модель
   import('./retro.js').then(m => m.scheduleRetro()).catch(() => {});   // ретро дня вечером само (там, где есть модель)
   if (moduleState('kb') !== 'off') import('./learn-ai.js').then(m => m.scheduleTopicsRun()).catch(() => {});   // темы для разбора раз в день (Mac)
   if (moduleState('kb') !== 'off') import('./english-ai.js').then(m => m.scheduleEnglishRun()).catch(() => {});   // порция английского раз в день

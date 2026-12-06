@@ -6,6 +6,8 @@ import { esc, icon, modal, field, formRow, toast, on, today, fmtDate, sortBy, pl
 import { NOTE_TYPES, NOTE_TYPE_OPTIONS, MEETING_KINDS, addNote, addTask, personName } from '../model.js';
 import { renderMarkup } from './kb.js';
 import { renderIdeas, bindIdeas, openIdeaModal, IDEA_STATUSES, ideaMeta, syncFilterDetails } from './ideas.js';
+import * as NS from '../note-sort.js';
+import { aiReady } from '../ai.js';
 
 export const title = 'Заметки';
 
@@ -36,6 +38,10 @@ let projectFilter = null;
 let query = '';
 let sort = 'new';           // new | old
 let expanded = new Set();   // id раскрытых заметок
+let folderFilter = null;    // id блока | 'none' (без блока) | null (все блоки, лента по блокам)
+let collapsed = new Set();  // свёрнутые блоки в ленте по блокам
+const GROUP_LIMIT = 6;      // сколько заметок показывать в блоке, пока не нажали «все»
+let sortListener = null;
 let appliedParams = '';     // чтобы параметры адреса применялись один раз, а не при каждой перерисовке
 
 const parseTags = (s) => [...new Set(String(s || '').split(/[,;]/).map(x => x.trim().replace(/^#/, '').toLowerCase()).filter(Boolean))];
@@ -47,8 +53,9 @@ const stars = (r) => { r = Math.max(0, Math.min(5, Number(r) || 0)); return r ? 
 const projectName = (id) => (id && db.get('projects', id)?.name) || '';
 const goalTitle = (id) => (id && db.get('goals', id)?.title) || '';
 const inTab = (n, t) => t === 'ideas' ? n.type === 'idea' : t === 'sources' ? fromSource(n) : t === 'notes' ? n.type !== 'idea' && !fromSource(n) : true;
-const hasFilters = () => !!(tagFilter || personFilter || projectFilter || query.trim() || typeFilter !== 'all' || srcFilter !== 'all');
-const resetFilters = () => { tagFilter = null; personFilter = null; projectFilter = null; query = ''; typeFilter = 'all'; srcFilter = 'all'; };
+const hasFilters = () => !!(tagFilter || personFilter || projectFilter || query.trim() || typeFilter !== 'all' || srcFilter !== 'all' || folderFilter);
+const resetFilters = () => { tagFilter = null; personFilter = null; projectFilter = null; query = ''; typeFilter = 'all'; srcFilter = 'all'; folderFilter = null; };
+const folderLabel = (f) => f ? `${f.icon || '📁'} ${f.name}` : 'без блока';
 
 // ---------- Модалка заметки ----------
 function openNoteModal(n, preset = {}) {
@@ -192,6 +199,7 @@ function noteCard(n, { showSource = true } = {}) {
         ${n.pinned ? `<span class="tag" title="Закреплено">${icon('star')}</span>` : ''}
         ${n.aiPending ? '<span class="pill warn" title="Модель разберёт заметку на Mac">ждёт разбора</span>' : n.aiReviewedAt ? `<span class="pill good" title="Итог и задачи сделаны моделью">${icon('zap')} разобрано${n.aiTasks ? ` · ${n.aiTasks}` : ''}</span>` : ''}
         ${n.quote ? `<span class="tag accent">${icon('zap')} в посланиях</span>` : ''}
+        ${(() => { const f = NS.folderById(n.folderId); return `<button type="button" class="tag nfold ${f ? '' : 'faint'}" data-action="folder-pick" data-id="${esc(n.id)}" title="${f ? (n.folderBy === 'me' ? 'Блок выбран вами · переложить' : 'Блок выбрала модель · переложить') : 'Положить в блок'}">${esc(folderLabel(f))}</button>`; })()}
       </div>
       <span class="row" style="gap:6px;flex-shrink:0">
         <span class="tiny faint" style="white-space:nowrap">${esc(fmtDate(noteDate(n)))}</span>
@@ -240,7 +248,7 @@ export async function render(root, { params = {}, internal = false } = {}) {
       <div><div class="eyebrow">Знания</div><h1>Заметки</h1></div>
       <div class="actions">
         <button type="button" class="btn" data-action="new">${icon('plus')} Заметка</button>
-        ${pageMenu([{ label: 'Идея', action: 'i-new', icon: 'zap' }, { label: 'Настроить страницу', action: 'customize', icon: 'sliders' }])}
+        ${pageMenu([{ label: 'Идея', action: 'i-new', icon: 'zap' }, { label: 'Новый блок', action: 'folder-new', icon: 'folder' }, ...(aiReady() ? [{ label: 'Разложить по блокам сейчас', action: 'sort-now', icon: 'zap' }, { label: 'Разложить заново', action: 'sort-reset', icon: 'repeat' }] : []), { label: 'Настроить страницу', action: 'customize', icon: 'sliders' }])}
       </div>
     </div>`;
   const rerender = () => render(root, { internal: true });
@@ -283,9 +291,23 @@ export async function render(root, { params = {}, internal = false } = {}) {
   if (tagFilter) list = list.filter(n => (n.tags || []).includes(tagFilter));
   if (personFilter) list = list.filter(n => n.personId === personFilter);
   if (projectFilter) list = list.filter(n => n.projectId === projectFilter);
+  if (folderFilter) list = list.filter(n => folderFilter === 'none' ? !n.folderId : n.folderId === folderFilter);
   if (q) list = list.filter(n => `${n.title} ${n.body} ${(n.tags || []).join(' ')} ${personName(n.personId)} ${projectName(n.projectId)} ${n.sourceTitle || ''} ${n.sourceAuthor || ''}`.toLowerCase().includes(q));
   list = sortBy(list, n => noteDate(n) + (n.createdAt || ''), sort === 'new');
   list = [...list.filter(n => n.pinned), ...list.filter(n => !n.pinned)];
+  const fs = NS.ensureFolders();
+  const folderCount = {}; for (const n of base) if (!(n.tgPost && !n.aiReviewedAt && !n.pinned)) folderCount[n.folderId || 'none'] = (folderCount[n.folderId || 'none'] || 0) + 1;
+  const waiting = NS.unsortedCount();
+  const sorting = NS.isSorting();
+  const folderBar = tab === 'sources' ? '' : `<div class="nfolders" data-block="folders" data-block-title="Блоки">
+      <div class="chips nchips">
+        <button type="button" class="chip ${!folderFilter ? 'active' : ''}" data-action="folder" data-id="">По блокам</button>
+        ${fs.map(f => `<button type="button" class="chip ${folderFilter === f.id ? 'active' : ''}" data-action="folder" data-id="${esc(f.id)}">${esc(f.icon || '📁')} ${esc(f.name)}${folderCount[f.id] ? ` <span class="faint">${folderCount[f.id]}</span>` : ''}</button>`).join('')}
+        ${folderCount.none ? `<button type="button" class="chip ${folderFilter === 'none' ? 'active' : ''}" data-action="folder" data-id="none">без блока <span class="faint">${folderCount.none}</span></button>` : ''}
+        <button type="button" class="chip" data-action="folder-new" title="Свой блок: название и что сюда относится — модель будет раскладывать и в него">${icon('plus')} блок</button>
+      </div>
+      <div class="tiny muted nfolders-status">${sorting ? `${icon('zap')} Модель раскладывает заметки по блокам… осталось ${waiting}` : waiting ? (aiReady() ? `Ждут раскладки: ${waiting} · <button type="button" class="link" data-action="sort-now">разложить сейчас</button>` : `Ждут раскладки: ${waiting} — модель на Mac разложит их сама`) : 'Все заметки разложены по блокам. Модель на Mac раскладывает новые сама; переложить можно по метке блока на заметке.'}</div>
+    </div>`;
 
   let bodyHtml;
   if (!list.length) {
@@ -298,6 +320,21 @@ export async function render(root, { params = {}, internal = false } = {}) {
       return `<div class="nsource">
         <div class="section-title"><h2>${icon(typeIcon)} ${esc(k)}</h2><span class="tiny muted">${esc(typeLabel)}${first.sourceAuthor ? ` · ${esc(first.sourceAuthor)}` : ''} · ${arr.length} ${plural(arr.length, 'заметка', 'заметки', 'заметок')} <button type="button" class="link" data-action="new" data-source="${esc(first.sourceTitle || '')}" data-type="${esc(srcTypeOf(first))}" data-author="${esc(first.sourceAuthor || '')}">+ ещё</button></span></div>
         <div class="grid-auto ngrid">${arr.map(n => noteCard(n, { showSource: false })).join('')}</div>
+      </div>`;
+    }).join('');
+  } else if (!folderFilter && !q && !tagFilter && !personFilter && !projectFilter && typeFilter === 'all' && fs.length) {
+    // Лента по блокам: каждый блок — свой раздел, свёрнутый/развёрнутый, по GROUP_LIMIT заметок и «все N»
+    const groups = new Map(); for (const f of fs) groups.set(f.id, []); groups.set('none', []);
+    for (const n of list) (groups.get(n.folderId) || groups.get('none')).push(n);
+    bodyHtml = [...groups.entries()].filter(([, arr]) => arr.length).map(([fid, arr]) => {
+      const f = fid === 'none' ? null : NS.folderById(fid);
+      const closed = collapsed.has(fid);
+      return `<div class="nfolder ${closed ? 'is-closed' : ''}" data-folder="${esc(fid)}">
+        <div class="section-title nfolder-head">
+          <button type="button" class="nfolder-title" data-action="folder-collapse" data-id="${esc(fid)}">${icon(closed ? 'chevronRight' : 'chevronDown')} <h2>${f ? `${esc(f.icon || '📁')} ${esc(f.name)}` : 'Без блока'}</h2><span class="tiny muted">${arr.length}</span></button>
+          <span class="row" style="gap:6px">${f ? `<button type="button" class="icon-btn sm" data-action="folder-edit" data-id="${esc(f.id)}" aria-label="Настроить блок ${esc(f.name)}" data-tip="${esc(f.hint || 'Что сюда относится')}">${icon('settings')}</button>` : ''}<button type="button" class="link" data-action="folder" data-id="${esc(fid)}">все</button></span>
+        </div>
+        ${closed ? '' : `<div class="grid-auto ngrid">${arr.slice(0, GROUP_LIMIT).map(n => noteCard(n)).join('')}</div>${arr.length > GROUP_LIMIT ? `<div style="text-align:center;margin-top:8px"><button type="button" class="link" data-action="folder" data-id="${esc(fid)}">показать все ${arr.length}</button></div>` : ''}`}
       </div>`;
     }).join('');
   } else {
@@ -318,11 +355,12 @@ export async function render(root, { params = {}, internal = false } = {}) {
         ${tagChips.length ? `<div class="chips nchips ntags">${tagChips.join('')}</div>` : ''}
       </div>
     </details>` : '';
-  const activeHtml = (personFilter || projectFilter || tagFilter) ? `<div class="row wrap nactive" style="gap:6px">
+  const activeHtml = (personFilter || projectFilter || tagFilter || folderFilter) ? `<div class="row wrap nactive" style="gap:6px">
       <span class="tiny faint">Показано:</span>
       ${personFilter ? `<button type="button" class="pill accent" data-action="person" data-id="${esc(personFilter)}">${icon('user')} ${esc(personName(personFilter) || 'человек')} ${icon('x')}</button>` : ''}
       ${projectFilter ? `<button type="button" class="pill accent" data-action="project" data-id="${esc(projectFilter)}">${icon('layers')} ${esc(projectName(projectFilter) || 'проект')} ${icon('x')}</button>` : ''}
       ${tagFilter ? `<button type="button" class="pill accent" data-action="tag" data-tag="${esc(tagFilter)}">#${esc(tagFilter)} ${icon('x')}</button>` : ''}
+      ${folderFilter ? `<button type="button" class="pill accent" data-action="folder" data-id="">${esc(folderLabel(NS.folderById(folderFilter)))} ${icon('x')}</button>` : ''}
       <button type="button" class="link" data-action="reset">сбросить</button>
     </div>` : '';
   const sourcesN = new Set(notes.filter(fromSource).map(n => n.sourceTitle || '')).size;
@@ -346,6 +384,7 @@ export async function render(root, { params = {}, internal = false } = {}) {
       </select>
     </div>
     ${activeHtml}
+    ${folderBar}
     <div data-block="list" data-block-title="Список заметок">${bodyHtml}</div>
     ${filtersHtml}
   </div>`;
@@ -372,9 +411,55 @@ export async function render(root, { params = {}, internal = false } = {}) {
   on(page, 'click', '[data-action="project"]', (e, b) => { projectFilter = projectFilter === b.dataset.id ? null : b.dataset.id; rerender(); });
   on(page, 'click', '[data-action="reset"]', () => { resetFilters(); rerender(); });
   on(page, 'click', '[data-action="to-kb"]', (e, b) => { const n = db.get('notes', b.dataset.id); if (n) toKb(n); });
+  // ---- блоки ----
+  on(page, 'click', '[data-action="folder"]', (e, b) => { folderFilter = b.dataset.id || null; rerender(); });
+  on(page, 'click', '[data-action="folder-collapse"]', (e, b) => { collapsed.has(b.dataset.id) ? collapsed.delete(b.dataset.id) : collapsed.add(b.dataset.id); rerender(); });
+  on(page, 'click', '[data-action="folder-new"]', () => openFolderModal(null, rerender));
+  on(page, 'click', '[data-action="folder-edit"]', (e, b) => openFolderModal(NS.folderById(b.dataset.id), rerender));
+  on(page, 'click', '[data-action="folder-pick"]', (e, b) => { const n = db.get('notes', b.dataset.id); if (n) openFolderPick(n, rerender); });
+  on(page, 'click', '[data-action="sort-now"]', async () => { if (!aiReady()) { toast('Модель доступна на Mac'); return; } rerender(); const k = await NS.sortPending(); toast(k ? `Разложено заметок: ${k}` : 'Нечего раскладывать'); rerender(); });
+  on(page, 'click', '[data-action="sort-reset"]', async () => { if (!confirm('Разложить заново всё, что раскладывала модель? Ваши ручные переносы останутся.')) return; NS.resetAiFolders(); rerender(); const k = await NS.sortPending(); toast(`Разложено заметок: ${k}`); rerender(); });
+  if (sortListener) window.removeEventListener('ultimate:notesort', sortListener);
+  sortListener = () => { if (root.isConnected && root.contains(page)) rerender(); else window.removeEventListener('ultimate:notesort', sortListener); };
+  window.addEventListener('ultimate:notesort', sortListener);
   on(page, 'click', '[data-action="quote-toggle"]', (e, b) => { const n = db.get('notes', b.dataset.id); if (!n) return; db.update('notes', n.id, { quote: !n.quote }); toast(n.quote ? 'Убрано из посланий' : 'Теперь эта цитата будет появляться на главной и других страницах'); });
   page.querySelector('[data-sort]').addEventListener('change', (e) => { sort = e.target.value; rerender(); });
   const inp = page.querySelector('[data-search]');
   inp.addEventListener('input', () => { query = inp.value; const pos = inp.selectionStart; rerender(); const f = root.querySelector('[data-search]'); if (f) { f.focus(); f.setSelectionRange(pos, pos); } });
   syncFilterDetails(page);
+}
+
+// ---------- Блоки: свой блок и перекладывание ----------
+function openFolderModal(f, rerender) {
+  modal({
+    title: f ? 'Блок' : 'Новый блок',
+    body: `${field({ name: 'name', label: 'Название', value: f?.name ?? '', required: true, placeholder: 'Клиенты' })}
+      ${field({ name: 'icon', label: 'Значок (эмодзи)', value: f?.icon ?? '📁', placeholder: '📁' })}
+      ${field({ name: 'hint', label: 'Что сюда относится', type: 'textarea', rows: 2, value: f?.hint ?? '', placeholder: 'переговоры с клиентами, договоры, жалобы и просьбы клиентов' })}
+      <div class="tiny muted" style="margin-top:4px">Это описание читает модель, когда раскладывает заметки, поэтому пишите, как объяснили бы человеку.</div>`,
+    onSubmit: (d) => {
+      if (f) { NS.updateFolder(f.id, { name: d.name.trim(), icon: d.icon.trim() || '📁', hint: d.hint.trim() }); toast('Блок обновлён'); }
+      else { NS.addFolder({ name: d.name, icon: d.icon, hint: d.hint }); toast('Блок добавлен: модель начнёт класть в него подходящие заметки'); }
+      rerender();
+    },
+    onDelete: f ? () => { NS.removeFolder(f.id); toast('Блок удалён, его заметки разложатся заново'); rerender(); } : undefined,
+    deleteText: 'Удалить блок',
+  });
+}
+function openFolderPick(n, rerender) {
+  const fs = NS.folders();
+  const m = modal({
+    title: 'В какой блок?',
+    noForm: true, cancelText: 'Закрыть',
+    body: `<div class="stack tight nfold-pick">
+      ${fs.map(f => `<button type="button" class="chip ${n.folderId === f.id ? 'active' : ''}" data-pick="${esc(f.id)}">${esc(f.icon || '📁')} ${esc(f.name)}${f.hint ? `<span class="tiny faint"> · ${esc(f.hint.slice(0, 60))}</span>` : ''}</button>`).join('')}
+      <button type="button" class="chip ${!n.folderId ? 'active' : ''}" data-pick="">без блока</button>
+      <button type="button" class="link" data-pick-new>${icon('plus')} новый блок</button>
+    </div>`,
+  });
+  m.el.querySelector('.modal-body').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-pick]');
+    if (b) { NS.setFolder(n.id, b.dataset.pick || null); toast(b.dataset.pick ? 'Переложено' : 'Убрано из блока'); m.close(); rerender(); return; }
+    if (e.target.closest('[data-pick-new]')) { m.close(); openFolderModal(null, () => { const f = NS.folders().slice(-1)[0]; if (f) NS.setFolder(n.id, f.id); rerender(); }); }
+  });
 }
