@@ -80,3 +80,22 @@
   .plan-quick .input { font-size: 15px !important; }
   .wday .wd { font-size: 10px; letter-spacing: .04em; }
 }
+
+/* Календарь: события из Google, памятка к встрече, разбор дня/недели, полоска «Записать» (cal-ai.js) */
+.ev-gcal { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
+.ev-att { margin-bottom: 6px; line-height: 1.5; }
+.ev-desc { white-space: pre-wrap; max-height: 160px; overflow: auto; color: var(--fg-2); margin-top: 4px; }
+.ev-tools { margin: 8px 0; }
+.ev-prep, .ev-rec { padding: 8px 10px; border-radius: 10px; background: var(--surface-2); margin-bottom: 8px; line-height: 1.5; }
+.ev-hint { margin-bottom: 8px; }
+.cal-review { line-height: 1.55; margin-top: 8px; }
+.cal-review b { color: var(--fg); }
+.rec-dot-mini { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--bad); margin-right: 4px; animation: cap-pulse 1.4s ease-in-out infinite; }
+.meet-banner { position: fixed; left: 50%; bottom: calc(76px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line-2); box-shadow: 0 8px 30px rgba(0, 0, 0, .3); width: min(520px, calc(100vw - 24px)); }
+.meet-banner .mb-main { min-width: 0; flex: 1; }
+.meet-banner .mb-title { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (min-width: 861px) { .meet-banner { bottom: 24px; } }
+@media (max-width: 860px) { .meet-banner { bottom: calc(150px + env(safe-area-inset-bottom)); } }   /* выше плавающей кнопки помощника */
+.next-prep { margin-top: 8px; }
+.next-ev .rec-cta { flex-shrink: 0; }
+.rec-event { margin-bottom: 4px; }

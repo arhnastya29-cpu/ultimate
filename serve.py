@@ -7,6 +7,7 @@
 
   GET /__ping             -> {"ok": true}
   GET /__fetch/<метка>?url=...  -> тело страницы по адресу (только http/https, до 3 МБ); метка любая, чтобы браузер не кэшировал
+  GET /__cal/status|sync|data, POST /__cal/config|remove -> календари по секретным iCal-ссылкам (cal/config.json, cal/data.json)
 
 Запускается из start.command; слушает только 127.0.0.1, наружу недоступен.
 """
@@ -122,7 +123,23 @@ class Handler(SimpleHTTPRequestHandler):
             return self._tg(path.path[len('/__tg/'):].split('/')[0])
         if path.path.startswith('/__whoop/'):
             return self._whoop(path.path[len('/__whoop/'):].split('/')[0], urllib.parse.parse_qs(path.query))
+        if path.path.startswith('/__cal/'):
+            return self._cal(path.path[len('/__cal/'):].split('/')[0], urllib.parse.parse_qs(path.query))
         return super().do_GET()
+
+    # ---- Google Календарь: секретные iCal-ссылки лежат в cal/config.json (не в репозитории), события — cal/data.json ----
+    def _cal(self, action, q):
+        c = Cal(os.path.join(ROOT, 'cal'))
+        if action == 'status':
+            return self._json(200, c.status())
+        if action == 'sync':
+            try:
+                return self._json(200, c.sync())
+            except Exception as e:
+                return self._json(200, {'ok': False, 'error': f'{e.__class__.__name__}: {e}'[:300]})
+        if action == 'data':
+            return self._json(200, c.load_data())
+        return self._json(404, {'error': 'нет такого действия'})
 
     # ---- WHOOP: вход через OAuth и сбор сна/восстановления/нагрузки. Ключи и токены — в whoop/ (не в репозитории) ----
     def _whoop(self, action, q):
@@ -218,6 +235,19 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path)
+        if path.path in ('/__cal/config', '/__cal/remove'):
+            # Секретная iCal-ссылка календаря из формы в Настройках: хранится только в cal/config.json на этом Mac
+            try:
+                n = int(self.headers.get('Content-Length') or 0)
+                body = json.loads(self.rfile.read(n).decode('utf-8') or '{}')
+                c = Cal(os.path.join(ROOT, 'cal'))
+                if path.path == '/__cal/remove':
+                    c.remove(str(body.get('id', '')))
+                    return self._json(200, {'ok': True, **c.status()})
+                r = c.add(str(body.get('url', '')).strip(), str(body.get('name', '')).strip())
+                return self._json(200 if r.get('ok') else 400, r)
+            except Exception as e:
+                return self._json(400, {'ok': False, 'error': str(e)[:200]})
         if path.path == '/__whoop/config':
             # Ключи приложения WHOOP из формы в Настройках: сохраняются только в whoop/config.json на этом Mac
             try:
@@ -276,6 +306,534 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header('X-Final-Url', final)
         self.end_headers()
         self.wfile.write(raw)
+
+
+class Cal:
+    """Календари по секретным iCal-ссылкам (Google: «Настройки календаря → Секретный адрес в формате iCal»).
+    Ссылка равносильна паролю на чтение календаря, поэтому хранится только в cal/config.json на этом Mac
+    и наружу не отдаётся (приложение видит имя календаря и число событий). sync() скачивает каждый .ics,
+    разворачивает повторы (RRULE/EXDATE/RECURRENCE-ID) в окне −45…+120 дней, переводит время в часовой пояс
+    Mac и пишет cal/data.json; приложение забирает его через /__cal/data и кладёт события в свою базу."""
+    WINDOW_BACK, WINDOW_AHEAD = 45, 120
+
+    def __init__(self, folder):
+        self.dir = folder
+        self.cfg_file = os.path.join(folder, 'config.json')
+        self.data_file = os.path.join(folder, 'data.json')
+
+    def _read(self, f, default):
+        try:
+            with open(f, encoding='utf-8') as h:
+                return json.load(h)
+        except Exception:
+            return default
+
+    def _write(self, f, obj):
+        os.makedirs(self.dir, exist_ok=True)
+        tmp = f + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as h:
+            json.dump(obj, h, ensure_ascii=False)
+        os.replace(tmp, f)
+
+    def calendars(self):
+        return [c for c in self._read(self.cfg_file, {}).get('calendars', []) if c.get('url')]
+
+    def load_data(self):
+        return self._read(self.data_file, {'events': [], 'calendars': [], 'syncedAt': None, 'window': None})
+
+    @staticmethod
+    def _cal_id(url):
+        import hashlib
+        return hashlib.sha1(url.encode('utf-8')).hexdigest()[:10]
+
+    def status(self):
+        d = self.load_data()
+        by = {c.get('id'): c for c in d.get('calendars', [])}
+        cals = []
+        for c in self.calendars():
+            cid = self._cal_id(c['url'])
+            host = urllib.parse.urlsplit(c['url']).netloc
+            cals.append({'id': cid, 'name': c.get('name') or by.get(cid, {}).get('name') or host, 'host': host,
+                         'events': by.get(cid, {}).get('events', 0), 'error': by.get(cid, {}).get('error')})
+        return {'ok': True, 'configured': bool(cals), 'calendars': cals, 'syncedAt': d.get('syncedAt'), 'events': len(d.get('events', []))}
+
+    def add(self, url, name=''):
+        url = url.strip()
+        if url.startswith('webcal://'):
+            url = 'https://' + url[len('webcal://'):]
+        u = urllib.parse.urlsplit(url)
+        if u.scheme not in ('http', 'https') or not u.netloc:
+            return {'ok': False, 'error': 'Нужна ссылка, начинающаяся с https:// (секретный адрес в формате iCal)'}
+        cfg = self._read(self.cfg_file, {})
+        cals = [c for c in cfg.get('calendars', []) if c.get('url')]
+        if any(c['url'] == url for c in cals):
+            return {'ok': True, 'exists': True, **self.status()}
+        # проверяем, что по ссылке действительно календарь
+        try:
+            raw = self._fetch(url)
+        except Exception as e:
+            return {'ok': False, 'error': f'Не удалось загрузить календарь: {e}'[:300]}
+        if b'BEGIN:VCALENDAR' not in raw[:4000]:
+            return {'ok': False, 'error': 'По этой ссылке не календарь (.ics). Нужен «Секретный адрес в формате iCal» из настроек календаря Google'}
+        cal_name = ''
+        for line in raw[:20000].decode('utf-8', 'ignore').splitlines():
+            if line.startswith('X-WR-CALNAME:'):
+                cal_name = line.split(':', 1)[1].strip()
+                break
+        cals.append({'url': url, 'name': name or cal_name or u.netloc, 'addedAt': time.strftime('%Y-%m-%dT%H:%M:%S')})
+        cfg['calendars'] = cals
+        self._write(self.cfg_file, cfg)
+        r = self.sync()
+        return {'ok': True, **r}
+
+    def remove(self, cid):
+        cfg = self._read(self.cfg_file, {})
+        cfg['calendars'] = [c for c in cfg.get('calendars', []) if c.get('url') and self._cal_id(c['url']) != cid]
+        self._write(self.cfg_file, cfg)
+        d = self.load_data()
+        d['events'] = [e for e in d.get('events', []) if e.get('calendarId') != cid]
+        d['calendars'] = [c for c in d.get('calendars', []) if c.get('id') != cid]
+        self._write(self.data_file, d)
+
+    @staticmethod
+    def _fetch(url):
+        req = urllib.request.Request(url, headers={'User-Agent': UA, 'Accept': 'text/calendar, */*;q=0.8', 'Accept-Encoding': 'gzip'})
+        with urllib.request.urlopen(req, timeout=40) as r:
+            raw = r.read(MAX_BYTES)
+            if r.headers.get('Content-Encoding', '').lower() == 'gzip':
+                try:
+                    raw = gzip.decompress(raw)
+                except Exception:
+                    pass
+        return raw
+
+    def sync(self):
+        from datetime import date, timedelta
+        today = date.today()
+        w0, w1 = today - timedelta(days=self.WINDOW_BACK), today + timedelta(days=self.WINDOW_AHEAD)
+        out, cals = [], []
+        for c in self.calendars():
+            cid = self._cal_id(c['url'])
+            info = {'id': cid, 'name': c.get('name') or '', 'events': 0, 'error': None}
+            try:
+                raw = self._fetch(c['url'])
+                evs, cal_name = ics_events(raw.decode('utf-8', 'ignore'), w0, w1)
+                if not info['name']:
+                    info['name'] = cal_name or urllib.parse.urlsplit(c['url']).netloc
+                for e in evs:
+                    e['calendarId'] = cid
+                    e['calendar'] = info['name']
+                out.extend(evs)
+                info['events'] = len(evs)
+            except Exception as e:
+                info['error'] = f'{e.__class__.__name__}: {e}'[:200]
+                # календарь не загрузился — оставляем прошлые события, чтобы они не исчезли из приложения
+                out.extend([e for e in self.load_data().get('events', []) if e.get('calendarId') == cid])
+            cals.append(info)
+        from datetime import datetime, timezone
+        data = {'events': out, 'calendars': cals, 'syncedAt': datetime.now(timezone.utc).isoformat(),
+                'window': {'from': w0.isoformat(), 'to': w1.isoformat()}}
+        self._write(self.data_file, data)
+        return {'ok': True, 'events': len(out), 'calendars': cals, 'syncedAt': data['syncedAt'], 'window': data['window']}
+
+
+# ---- разбор iCalendar без сторонних библиотек ----
+def _ics_unfold(text):
+    lines = []
+    for raw in text.replace('\r\n', '\n').replace('\r', '\n').split('\n'):
+        if raw[:1] in (' ', '\t') and lines:
+            lines[-1] += raw[1:]
+        else:
+            lines.append(raw)
+    return lines
+
+
+def _ics_prop(line):
+    """'DTSTART;TZID=Europe/Moscow:20260101T100000' -> ('DTSTART', {'TZID': 'Europe/Moscow'}, '20260101T100000')"""
+    i, n, in_q = 0, len(line), False
+    while i < n:
+        ch = line[i]
+        if ch == '"':
+            in_q = not in_q
+        elif ch == ':' and not in_q:
+            break
+        i += 1
+    head, value = line[:i], line[i + 1:]
+    parts = head.split(';')
+    params = {}
+    for p in parts[1:]:
+        if '=' in p:
+            k, v = p.split('=', 1)
+            params[k.upper()] = v.strip('"')
+    return parts[0].upper(), params, value
+
+
+def _ics_unescape(v):
+    return v.replace('\\n', '\n').replace('\\N', '\n').replace('\\,', ',').replace('\\;', ';').replace('\\\\', '\\')
+
+
+def _ics_tz(name):
+    from datetime import timezone
+    if not name:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(name)
+    except Exception:
+        pass
+    # Outlook-стиль ("(UTC+03:00) Moscow…") и другие неизвестные имена: берём смещение, если оно есть
+    import re as _re
+    m = _re.search(r'UTC([+-])(\d{2}):?(\d{2})', name)
+    if m:
+        from datetime import timedelta
+        sign = 1 if m.group(1) == '+' else -1
+        return timezone(sign * timedelta(hours=int(m.group(2)), minutes=int(m.group(3))))
+    return None
+
+
+def _ics_dt(value, params):
+    """Значение DTSTART/DTEND/EXDATE -> (datetime с tz или date, all_day)."""
+    from datetime import datetime, date, timezone
+    v = value.strip()
+    if params.get('VALUE') == 'DATE' or (len(v) == 8 and v.isdigit()):
+        return date(int(v[:4]), int(v[4:6]), int(v[6:8])), True
+    utc = v.endswith('Z')
+    v = v.rstrip('Z')
+    try:
+        t = datetime.strptime(v, '%Y%m%dT%H%M%S')
+    except ValueError:
+        t = datetime.strptime(v[:13], '%Y%m%dT%H%M')
+    if utc:
+        return t.replace(tzinfo=timezone.utc), False
+    tz = _ics_tz(params.get('TZID'))
+    return (t.replace(tzinfo=tz) if tz else t.astimezone()), False   # без TZID — считаем местным временем
+
+
+def _ics_rrule(rule):
+    out = {}
+    for part in rule.split(';'):
+        if '=' in part:
+            k, v = part.split('=', 1)
+            out[k.upper()] = v
+    return out
+
+
+_WD = {'MO': 0, 'TU': 1, 'WE': 2, 'TH': 3, 'FR': 4, 'SA': 5, 'SU': 6}
+
+
+def _byday(spec):
+    """'2TU' -> (2, 1); '-1FR' -> (-1, 4); 'MO' -> (0, 0)"""
+    import re as _re
+    m = _re.match(r'^([+-]?\d+)?([A-Z]{2})$', spec.strip())
+    if not m or m.group(2) not in _WD:
+        return None
+    return (int(m.group(1) or 0), _WD[m.group(2)])
+
+
+def _month_days(y, m, wd, n):
+    """Дни месяца с данным днём недели: n>0 — n-й, n<0 — с конца, n==0 — все."""
+    import calendar as _c
+    days = [d for d in range(1, _c.monthrange(y, m)[1] + 1) if _c.weekday(y, m, d) == wd]
+    if n == 0:
+        return days
+    try:
+        return [days[n - 1] if n > 0 else days[n]]
+    except IndexError:
+        return []
+
+
+def _expand(start, rr, until_limit, exdates, limit=3000):
+    """Моменты повторов (того же типа, что start: date или datetime) до until_limit включительно."""
+    from datetime import timedelta, datetime, date
+    freq = rr.get('FREQ', 'DAILY')
+    interval = max(1, int(rr.get('INTERVAL', '1') or 1))
+    count = int(rr['COUNT']) if rr.get('COUNT') else None
+    until = None
+    if rr.get('UNTIL'):
+        u, _ = _ics_dt(rr['UNTIL'], {})
+        if isinstance(start, datetime):
+            if isinstance(u, date) and not isinstance(u, datetime):
+                u = datetime(u.year, u.month, u.day, 23, 59, 59, tzinfo=start.tzinfo)
+            elif u.tzinfo is None:
+                u = u.replace(tzinfo=start.tzinfo)
+        else:
+            if isinstance(u, datetime):
+                u = u.date()
+        until = u
+    is_dt = isinstance(start, datetime)
+    bydays = [b for b in (_byday(x) for x in rr.get('BYDAY', '').split(',') if x) if b]
+    bymonthday = [int(x) for x in rr.get('BYMONTHDAY', '').split(',') if x.strip().lstrip('-').isdigit()]
+    bymonth = [int(x) for x in rr.get('BYMONTH', '').split(',') if x.strip().isdigit()]
+    stop = until_limit if until is None else min(until, until_limit)
+    out, produced, guard = [], 0, 0
+    s_date = start.date() if is_dt else start
+    tod = (start.hour, start.minute, start.second) if is_dt else None
+
+    def mk(d):
+        if not is_dt:
+            return d
+        return datetime(d.year, d.month, d.day, *tod, tzinfo=start.tzinfo)
+
+    def emit(d):
+        nonlocal produced
+        if d < s_date:
+            return True
+        m = mk(d)
+        if m > stop:
+            return False
+        if m not in exdates:
+            out.append(m)
+        produced += 1
+        return count is None or produced < count
+
+    if freq == 'DAILY':
+        d = s_date
+        while guard < limit:
+            guard += 1
+            if bydays and d.weekday() not in [w for _, w in bydays]:
+                pass
+            elif not emit(d):
+                break
+            d += timedelta(days=interval)
+            if mk(d) > stop:
+                break
+    elif freq == 'WEEKLY':
+        wds = sorted({w for _, w in bydays}) or [s_date.weekday()]
+        week0 = s_date - timedelta(days=s_date.weekday())
+        k = 0
+        while guard < limit:
+            guard += 1
+            base = week0 + timedelta(days=7 * interval * k)
+            if mk(base) > stop:
+                break
+            go = True
+            for w in wds:
+                if not emit(base + timedelta(days=w)):
+                    go = False
+                    break
+            if not go:
+                break
+            k += 1
+    elif freq == 'MONTHLY':
+        y, m = s_date.year, s_date.month
+        while guard < limit:
+            guard += 1
+            days = []
+            if bydays:
+                for n, w in bydays:
+                    days += _month_days(y, m, w, n)
+            elif bymonthday:
+                import calendar as _c
+                last = _c.monthrange(y, m)[1]
+                days = [d if d > 0 else last + 1 + d for d in bymonthday if 0 < (d if d > 0 else last + 1 + d) <= last]
+            else:
+                import calendar as _c
+                if s_date.day <= _c.monthrange(y, m)[1]:
+                    days = [s_date.day]
+            go = True
+            for d in sorted(set(days)):
+                if not emit(date(y, m, d)):
+                    go = False
+                    break
+            if not go:
+                break
+            m += interval
+            while m > 12:
+                m -= 12
+                y += 1
+            if date(y, m, 1) > (stop.date() if is_dt else stop):
+                break
+    elif freq == 'YEARLY':
+        y = s_date.year
+        while guard < limit:
+            guard += 1
+            months = bymonth or [s_date.month]
+            go = True
+            for m in months:
+                import calendar as _c
+                if bydays:
+                    days = []
+                    for n, w in bydays:
+                        days += _month_days(y, m, w, n)
+                else:
+                    dd = bymonthday[0] if bymonthday else s_date.day
+                    days = [dd] if dd <= _c.monthrange(y, m)[1] else []
+                for d in sorted(set(days)):
+                    if not emit(date(y, m, d)):
+                        go = False
+                        break
+                if not go:
+                    break
+            if not go:
+                break
+            y += interval
+            if date(y, 1, 1) > (stop.date() if is_dt else stop):
+                break
+    return out
+
+
+def _person(value, params):
+    import re as _re
+    email = _re.sub(r'^mailto:', '', value.strip(), flags=_re.I)
+    name = params.get('CN', '') or email.split('@')[0]
+    st = params.get('PARTSTAT', '')
+    return {'name': name, 'email': email if '@' in email else '', 'status': {'ACCEPTED': 'да', 'DECLINED': 'нет', 'TENTATIVE': 'может быть', 'NEEDS-ACTION': ''}.get(st, '')}
+
+
+def ics_events(text, w0, w1):
+    """Все экземпляры событий календаря в окне дат [w0, w1] (date), время — местное (Mac). Возвращает (events, calendar_name)."""
+    import hashlib
+    import re as _re
+    from datetime import datetime, date, timedelta
+    cal_name = ''
+    raw_events, cur = [], None
+    for line in _ics_unfold(text):
+        if line == 'BEGIN:VEVENT':
+            cur = {'ATTENDEE': [], 'EXDATE': []}
+            continue
+        if line == 'END:VEVENT':
+            if cur is not None:
+                raw_events.append(cur)
+            cur = None
+            continue
+        if cur is None:
+            if line.startswith('X-WR-CALNAME:'):
+                cal_name = _ics_unescape(line.split(':', 1)[1].strip())
+            continue
+        name, params, value = _ics_prop(line)
+        if name == 'ATTENDEE':
+            cur['ATTENDEE'].append(_person(value, params))
+        elif name == 'EXDATE':
+            for v in value.split(','):
+                try:
+                    cur['EXDATE'].append(_ics_dt(v, params)[0])
+                except Exception:
+                    pass
+        elif name in ('DTSTART', 'DTEND', 'RECURRENCE-ID', 'DUE'):
+            try:
+                cur[name] = _ics_dt(value, params)
+            except Exception:
+                pass
+        elif name == 'ORGANIZER':
+            cur['ORGANIZER'] = _person(value, params)
+        else:
+            cur[name] = value
+
+    def local(x):
+        if isinstance(x, datetime):
+            return x.astimezone()
+        return x
+
+    def key_of(x):
+        x = local(x)
+        return x.strftime('%Y%m%dT%H%M') if isinstance(x, datetime) else x.strftime('%Y%m%d')
+
+    # переопределённые экземпляры повторов (RECURRENCE-ID): по UID + момент
+    overrides = {}
+    for e in raw_events:
+        if e.get('RECURRENCE-ID') and e.get('UID'):
+            overrides[(e['UID'], key_of(e['RECURRENCE-ID'][0]))] = e
+
+    meet_re = _re.compile(r'https?://(?:meet\.google\.com|[\w.-]*zoom\.us|teams\.microsoft\.com|[\w.-]*webex\.com|telemost\.yandex\.ru|[\w.-]*ktalk\.ru|salutejazz\.ru|jazz\.sber\.ru|meet\.jit\.si|[\w.-]*whereby\.com)/\S+', _re.I)
+    url_re = _re.compile(r'https?://\S+')
+    out = []
+
+    def push(e, start, end, all_day, recurring, inst_key):
+        if (e.get('STATUS') or '').upper() == 'CANCELLED':
+            return
+        title = _ics_unescape(e.get('SUMMARY', '')).strip() or 'Без названия'
+        desc = _ics_unescape(e.get('DESCRIPTION', '')).strip()
+        place = _ics_unescape(e.get('LOCATION', '')).strip()
+        meet = e.get('X-GOOGLE-CONFERENCE', '').strip()
+        if not meet:
+            m = meet_re.search(desc) or meet_re.search(place) or meet_re.search(e.get('URL', ''))
+            if m:
+                meet = m.group(0).rstrip('.,;)>')
+        if not meet and url_re.match(place):
+            meet = place
+        uid = e.get('UID', '') or title
+        key = hashlib.sha1(f'{uid}|{inst_key}'.encode('utf-8')).hexdigest()[:16]
+        s, en = local(start), local(end) if end else None
+        if all_day:
+            # многодневное событие без времени — по одной записи на каждый день (не больше 14)
+            days = max(1, min(14, ((en - s).days if en else 1)))
+            for i in range(days):
+                d = s + timedelta(days=i)
+                if d < w0 or d > w1:
+                    continue
+                out.append({'key': key if i == 0 else hashlib.sha1(f'{uid}|{inst_key}|{i}'.encode('utf-8')).hexdigest()[:16],
+                            'uid': uid, 'title': title, 'date': d.isoformat(), 'time': '', 'endTime': '', 'allDay': True,
+                            'place': place, 'description': desc[:2000], 'meetUrl': meet, 'status': (e.get('STATUS') or '').lower(),
+                            'organizer': e.get('ORGANIZER'), 'attendees': e.get('ATTENDEE', [])[:40], 'recurring': recurring,
+                            'modified': e.get('LAST-MODIFIED', '')})
+            return
+        if s.date() < w0 or s.date() > w1:
+            return
+        out.append({'key': key, 'uid': uid, 'title': title, 'date': s.strftime('%Y-%m-%d'), 'time': s.strftime('%H:%M'),
+                    'endTime': en.strftime('%H:%M') if en and en.date() == s.date() else (en.strftime('%H:%M') if en else ''),
+                    'allDay': False, 'place': place, 'description': desc[:2000], 'meetUrl': meet, 'status': (e.get('STATUS') or '').lower(),
+                    'organizer': e.get('ORGANIZER'), 'attendees': e.get('ATTENDEE', [])[:40], 'recurring': recurring,
+                    'modified': e.get('LAST-MODIFIED', '')})
+
+    for e in raw_events:
+        if not e.get('DTSTART') or e.get('RECURRENCE-ID'):
+            continue
+        start, all_day = e['DTSTART']
+        end = e['DTEND'][0] if e.get('DTEND') else None
+        if end is None and e.get('DURATION'):
+            m = _re.match(r'^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$', e['DURATION'])
+            if m:
+                d_, h_, mi_, s_ = [int(x or 0) for x in m.groups()]
+                end = start + timedelta(days=d_, hours=h_, minutes=mi_, seconds=s_)
+        dur = (end - start) if end else None
+        if not e.get('RRULE'):
+            push(e, start, end, all_day, False, key_of(start))
+            continue
+        rr = _ics_rrule(e['RRULE'])
+        # до какого момента разворачивать: конец окна (в типе start)
+        if isinstance(start, datetime):
+            limit = datetime(w1.year, w1.month, w1.day, 23, 59, 59, tzinfo=start.tzinfo)
+        else:
+            limit = w1
+        exset = set()
+        for x in e.get('EXDATE', []):
+            if isinstance(start, datetime) and isinstance(x, datetime):
+                exset.add(x.astimezone(start.tzinfo).replace(microsecond=0))
+            elif isinstance(start, datetime) and isinstance(x, date):
+                exset.add(datetime(x.year, x.month, x.day, start.hour, start.minute, start.second, tzinfo=start.tzinfo))
+            elif isinstance(x, datetime):
+                exset.add(x.date())
+            else:
+                exset.add(x)
+        try:
+            moments = _expand(start, rr, limit, exset)
+        except Exception:
+            moments = [start]
+        for mnt in moments:
+            k = key_of(mnt)
+            ov = overrides.get((e.get('UID', ''), k))
+            if ov is not None:
+                o_start, o_all = ov['DTSTART'] if ov.get('DTSTART') else (mnt, all_day)
+                o_end = ov['DTEND'][0] if ov.get('DTEND') else ((o_start + dur) if dur else None)
+                merged = {**e, **{k2: v2 for k2, v2 in ov.items() if k2 not in ('EXDATE',) and not (k2 == 'ATTENDEE' and not v2)}}
+                push(merged, o_start, o_end, o_all, True, k)
+            else:
+                push(e, mnt, (mnt + dur) if dur else None, all_day, True, k)
+    # переопределения, чей исходный момент вне развёрнутых (перенесённые в окно встречи)
+    seen = {(x['uid'], x['key']) for x in out}
+    for (uid, k), ov in overrides.items():
+        base = next((e for e in raw_events if e.get('UID') == uid and not e.get('RECURRENCE-ID')), None)
+        if base is None or not ov.get('DTSTART'):
+            continue
+        key = hashlib.sha1(f'{uid}|{k}'.encode('utf-8')).hexdigest()[:16]
+        if any(x['key'] == key for x in out):
+            continue
+        o_start, o_all = ov['DTSTART']
+        o_end = ov['DTEND'][0] if ov.get('DTEND') else None
+        merged = {**base, **{k2: v2 for k2, v2 in ov.items() if k2 not in ('EXDATE',) and not (k2 == 'ATTENDEE' and not v2)}}
+        push(merged, o_start, o_end, o_all, True, k)
+    out.sort(key=lambda x: (x['date'], x['time']))
+    return out, cal_name
 
 
 class Whoop:

@@ -12,3 +12,6 @@ whoop/tokens.json
 whoop/data.json
 whoop/*.tmp
 whoop/state.txt
+
+# Календари (Google по секретной iCal-ссылке): ссылка и события остаются на Mac
+cal/

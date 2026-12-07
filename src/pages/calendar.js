@@ -3,9 +3,11 @@
 // Всё, что привязано к датам, берётся из agendaOn(d) в model.js: события (с повтором), задачи,
 // ожидания от других людей, дедлайны проектов и целей, медицинские дела.
 import { db } from '../db.js';
-import { esc, icon, modal, field, formRow, toast, on, today, addDays, fmtDate, fmtMinutes, checkBtn, startOfWeek, weekDays, parseISO, iso, emptyAction } from '../ui.js';
+import { esc, icon, modal, field, formRow, toast, on, today, addDays, fmtDate, fmtMinutes, checkBtn, startOfWeek, weekDays, parseISO, iso, emptyAction, plural } from '../ui.js';
 import { agendaOn, isMine, personName, TASK_SOURCES } from '../model.js';
 import { openTaskModal } from './task-modal.js';
+import { aiReady } from '../ai.js';
+import { prepEvent, isPreparing, recordingNote, reviewFor, reviewHtml, weekStats, dayStats, isReviewing, reviewWeek, reviewDay } from '../cal-ai.js';
 
 // Совместимость: today.js и другие модули импортируют occursOn отсюда.
 export { occursOn } from '../model.js';
@@ -38,13 +40,34 @@ export function calendarNav(cursor, n) {
 }
 
 // ---------- модалка события ----------
+const cutStr = (x, n) => { x = String(x || '').replace(/\s+/g, ' ').trim(); return x.length > n ? x.slice(0, n - 1) + '…' : x; };
+const prepBox = (ev) => ev?.prep ? `<div class="ev-prep small"><div class="tiny muted">${icon('zap')} Памятка от модели${ev.prepAt ? ` · ${esc(fmtDate(String(ev.prepAt).slice(0, 10)))}` : ''}</div>${reviewHtml(ev.prep)}</div>` : '';
+// Для существующего события: откуда оно (Google), участники, описание, ссылка на созвон, «Записать встречу»,
+// памятка от модели и итог записи, если встреча уже записана.
+function eventExtras(ev) {
+  const g = ev.gcal;
+  const rec = recordingNote(ev);
+  const names = (g?.attendees || []);
+  return `${g ? `<div class="ev-gcal"><span class="tag">${icon('calendar')} Google · ${esc(g.calendar || 'календарь')}</span>${g.meetUrl ? `<a class="chip xs" href="${esc(g.meetUrl)}" target="_blank" rel="noopener">${icon('link')} ссылка на созвон</a>` : ''}</div>
+    ${names.length ? `<div class="tiny muted ev-att">Участники: ${names.slice(0, 12).map(a => esc(a.name || a.email) + (a.status ? ` <span class="faint">(${esc(a.status)})</span>` : '')).join(', ')}${names.length > 12 ? ` и ещё ${names.length - 12}` : ''}</div>` : ''}
+    ${g.description ? `<details class="acc tiny"><summary>Описание из календаря</summary><div class="small ev-desc">${esc(g.description)}</div></details>` : ''}` : ''}
+    <div class="ev-tools row wrap" style="gap:6px">
+      <a class="chip xs" href="#/record?start=1&event=${esc(ev.id)}" data-ev-record>${icon('play')} Записать встречу</a>
+      ${aiReady() ? `<button type="button" class="chip xs" data-ev-prep ${isPreparing(ev.id) ? 'disabled' : ''}>${icon('zap')} ${isPreparing(ev.id) ? 'Готовлю…' : ev.prep ? 'Памятку заново' : 'Подготовить к встрече'}</button>` : ''}
+    </div>
+    <div data-ev-prep-box>${prepBox(ev)}</div>
+    ${rec ? `<div class="ev-rec small"><div class="tiny muted">${icon('play')} Итог встречи (с записи)</div><b>${esc(String(rec.title || '').replace(/^🎙\s*/, ''))}</b> <a class="link" href="#/notes?q=${encodeURIComponent(String(rec.title || '').replace(/^🎙\s*/, '').slice(0, 60))}" data-ev-record>открыть</a><div class="tiny muted">${esc(cutStr(String(rec.body || '').replace(/\*\*/g, ''), 200))}</div></div>` : ''}
+    ${g ? '<div class="tiny faint ev-hint">Название, дата, время и место приходят из Google и обновляются сами. Свои здесь — тип, с кем и заметки.</div>' : ''}`;
+}
 export function openEventModal(ev, presetDate) {
   const isNew = !ev;
   const x = ev || { title: '', date: presetDate || today(), time: '', endTime: '', place: '', kind: 'meeting', repeat: 'none', until: '', notes: '', personId: null };
+  const fromGoogle = !!ev?.gcal;
   const people = db.all('people').map(p => [p.id, p.name + (p.type === 'ceo' ? ' (CEO)' : '')]);
-  modal({
+  const { el, close } = modal({
     title: isNew ? 'Новое событие' : 'Событие',
     body: `<div class="form">
+      ${isNew ? '' : eventExtras(ev)}
       ${field({ name: 'title', label: 'Что', value: x.title, required: true, placeholder: 'Планёрка, тренировка, созвон…', autofocus: isNew })}
       ${formRow(
         field({ name: 'date', label: 'Дата', type: 'date', value: x.date || today(), required: true }),
@@ -55,7 +78,7 @@ export function openEventModal(ev, presetDate) {
         field({ name: 'kind', label: 'Тип', type: 'select', value: x.kind || 'meeting', options: Object.entries(KINDS).map(([k, [l]]) => [k, l]) }),
         field({ name: 'personId', label: 'С кем', type: 'select', value: x.personId || '', options: [['', '— никто —'], ...people], hint: people.length ? '' : 'Людей пока нет — добавьте их в разделе «Люди»' }),
       )}
-      ${formRow(
+      ${fromGoogle ? '' : formRow(
         field({ name: 'repeat', label: 'Повтор', type: 'select', value: x.repeat || 'none', options: Object.entries(REPEATS) }),
         field({ name: 'until', label: 'Повторять до', type: 'date', value: x.until || '' }),
       )}
@@ -63,11 +86,22 @@ export function openEventModal(ev, presetDate) {
       ${field({ name: 'notes', label: 'Заметки', type: 'textarea', value: x.notes || '', rows: 3 })}
     </div>`,
     onSubmit: (d) => {
+      if (fromGoogle) { db.update('events', ev.id, { kind: KINDS[d.kind] ? d.kind : 'other', personId: d.personId || null, notes: d.notes || '' }); toast('Сохранено'); return; }
       const patch = { title: d.title.trim(), date: d.date, time: d.time || '', endTime: d.endTime || '', place: d.place || '', kind: KINDS[d.kind] ? d.kind : 'other', repeat: REPEATS[d.repeat] ? d.repeat : 'none', until: d.until || '', notes: d.notes || '', personId: d.personId || null };
       if (isNew) { db.add('events', patch); toast('Событие добавлено'); }
       else { db.update('events', ev.id, patch); toast('Сохранено'); }
     },
-    onDelete: isNew ? undefined : () => { db.remove('events', ev.id); toast('Событие удалено'); },
+    onDelete: isNew || fromGoogle ? undefined : () => { db.remove('events', ev.id); toast('Событие удалено'); },
+  });
+  if (fromGoogle) el.querySelectorAll('[name=title],[name=date],[name=time],[name=endTime],[name=place]').forEach(i => { i.disabled = true; });
+  on(el, 'click', '[data-ev-record]', () => close());
+  on(el, 'click', '[data-ev-prep]', async (e, b) => {
+    b.disabled = true; b.innerHTML = `${icon('zap')} Готовлю…`;
+    try { const text = await prepEvent(db.get('events', ev.id) || ev); if (!text) toast('Модель не ответила'); }
+    catch (err) { toast('Не удалось: ' + (err.message || err), 5000); }
+    const fresh = db.get('events', ev.id);
+    const box = el.querySelector('[data-ev-prep-box]'); if (box) box.innerHTML = prepBox(fresh);
+    b.disabled = false; b.innerHTML = `${icon('zap')} ${fresh?.prep ? 'Памятку заново' : 'Подготовить к встрече'}`;
   });
 }
 
@@ -201,6 +235,29 @@ function dayView(cursor) {
   </div>`;
 }
 
+// Разбор недели (или дня в виде «День») от локальной модели + сухая статистика по встречам.
+function reviewCard(key, isDay) {
+  const rkey = `${isDay ? 'day' : 'week'}:${key}`;
+  const rv = reviewFor(rkey);
+  const st = isDay ? dayStats(key) : weekStats(key);
+  const nMeet = isDay ? st.meetings.length : st.meetings;
+  const hasAny = isDay ? st.events.length : st.days.some(x => x.events.length);
+  if (!hasAny) return '';
+  const hours = Math.round(st.minutes / 6) / 10;
+  const bits = [];
+  if (nMeet) bits.push(`${nMeet} ${plural(nMeet, 'встреча', 'встречи', 'встреч')}${hours ? ` · ~${hours} ч` : ''}`); else bits.push('встреч нет');
+  if (!isDay && st.busiest) bits.push(`плотнее всего ${fmtDate(st.busiest, { relative: false })}`);
+  if (!isDay && st.free.length) bits.push(`свободных дней: ${st.free.length}`);
+  if (st.overlaps.length) bits.push(`<span class="bad">накладок: ${st.overlaps.length}</span>`);
+  const busy = isReviewing(rkey);
+  const btn = aiReady() ? `<button type="button" class="link" data-review="${esc(rkey)}" ${busy ? 'disabled' : ''}>${busy ? 'разбираю…' : rv ? 'обновить' : 'разобрать'}</button>` : '';
+  return `<div class="card" style="margin-top:14px" data-block="calreview" data-block-title="${isDay ? 'Разбор дня' : 'Разбор недели'}">
+    <div class="section-title"><h2>${icon('zap')} ${isDay ? 'Разбор дня' : 'Разбор недели'}</h2>${btn}</div>
+    <div class="tiny muted">${bits.join(' · ')}</div>
+    ${rv ? `<div class="small cal-review">${reviewHtml(rv.text)}</div>` : aiReady() ? `<div class="tiny faint" style="margin-top:6px">${busy ? 'Модель читает календарь…' : 'Модель на Mac разберёт сама; можно нажать «разобрать»'}</div>` : '<div class="tiny faint" style="margin-top:6px">Разбор делает локальная модель на Mac; здесь появится после синхронизации</div>'}
+  </div>`;
+}
+
 // ---------- вкладка «Неделя» ----------
 // dayList(d) — разметка списка дня (из plan.js), используется на телефоне вместо семи колонок.
 export function renderCalendarTab({ cursor, dayList }) {
@@ -226,6 +283,7 @@ export function renderCalendarTab({ cursor, dayList }) {
     <div class="row between wrap cal-head" style="gap:8px;margin-bottom:12px">${seg}${view === 'week' && narrow ? '' : nav}</div>
     <div data-block="calendar" data-block-title="Календарь">${body}</div>
     ${!hasAnything ? emptyAction({ text: 'Календарь пуст. Добавьте встречи, созвоны и расписание — они будут видны здесь и на главной', action: 'new-event', label: 'Добавить событие' }) : agendaLegend()}
+    ${reviewCard(view === 'day' ? cursor : startOfWeek(cursor), view === 'day')}
     ${view !== 'day' ? `<div class="card" style="margin-top:14px" data-block="upcoming" data-block-title="Ближайшие 14 дней">
       <details class="acc" ${upcoming.length && !narrow ? 'open' : ''}><summary>Ближайшие 14 дней <span class="pill">${upcoming.length}</span></summary>
       <div style="margin-top:8px">${upcoming.length ? `<div class="list">${upcoming.slice(0, 12).map(it => agendaRow(it, { showDate: true, trail: `<span class="tiny ${it.date === t ? 'warn bold' : 'muted'}" style="white-space:nowrap">${it.date === t ? 'сегодня' : esc(fmtDate(it.date))}</span>` })).join('')}</div>` : '<div class="tiny faint">Две недели свободны</div>'}</div>
@@ -240,4 +298,11 @@ export function bindCalendarTab(root, { setDay, rerender }) {
   on(root, 'click', '[data-day]', (e, b) => { if (e.target.closest('[data-action],[data-add-day]')) return; setDay(b.dataset.day); setCalView('day'); rerender(); });
   on(root, 'click', '[data-add-day]', (e, b) => { e.stopPropagation(); openEventModal(null, b.dataset.addDay); });
   on(root, 'click', '[data-add-task]', (e, b) => openTaskModal(null, { defaults: { date: b.dataset.addTask } }));
+  on(root, 'click', '[data-review]', async (e, b) => {
+    const [kind, key] = b.dataset.review.split(':');
+    b.disabled = true; b.textContent = 'разбираю…';
+    try { const r = kind === 'day' ? await reviewDay(key, { force: true }) : await reviewWeek(key, { force: true }); if (!r) toast('Модель не ответила'); }
+    catch (err) { toast('Не удалось: ' + (err.message || err), 5000); }
+    rerender();
+  });
 }

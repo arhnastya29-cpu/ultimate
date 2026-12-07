@@ -12,6 +12,7 @@ import { tgData, waitingForMe, quietContacts, chatLink, lastSummary } from '../t
 import { cleanDigest, titleOf } from '../signals.js';
 import { topicCard } from './learn-topics.js';
 import { retroOn, collectDay, buildRetro, retroDay, dayEndHour, isBuilding as retroBusy, isStale as retroStale } from '../retro.js';
+import { isMeeting, currentMeeting, reviewFor, reviewHtml } from '../cal-ai.js';
 import { esc, icon, today, addDays, fmtDate, fmtDateLong, fmtMinutes, fmtNum, fmtMoney, progressBar, checkBtn, ring, on, toast, weekDays, lastNDays, sum, monthKey, plural, daysBetween, clamp, pageMenu, statLine } from '../ui.js';
 import { agendaOn, nextEvent, upcomingDeadlines, overdueItems, isMine, toggleTask, addTask, habitStatus, habitScheduled, setHabitCount, checkinOn, sleepOn, setCheckin, setSleepHours, addWater, projectProgress, goalProgress, moduleOn, ceoPerson, personName, nowHM } from '../model.js';
 
@@ -247,12 +248,19 @@ export async function render(root, { navigate }) {
     const isToday = next.on === d;
     const mins = isToday && next.time ? minutesUntil(next.time) : null;
     const when = isToday ? (mins == null ? 'сегодня' : mins <= 0 ? 'сейчас' : mins < 60 ? `через ${mins} ${minWord(mins)}` : `в ${next.time}`) : next.on === addDays(d, 1) ? `завтра${next.time ? ' в ' + next.time : ''}` : `${fmtDate(next.on)}${next.time ? ' в ' + next.time : ''}`;
+    // встреча вот-вот начнётся или идёт — кнопка «Записать» (страница «Запись», итог привяжется к встрече)
+    const live = currentMeeting();
+    const recFor = live || (isToday && isMeeting(next) && mins != null && mins <= 10 ? next : null);
+    const who = (next.gcal?.attendees || []).map(a => a.name || a.email).filter(Boolean);
     return `<div class="next-ev" data-go="plan" data-params='${esc(JSON.stringify({ tab: 'week', date: next.on }))}' role="link" tabindex="0">
       <span class="kind-ico event">${icon('calendar')}</span>
-      <div class="main"><div class="next-ev-title">${esc(next.title)}</div><div class="tiny muted">${esc(when)}${next.place ? ` · ${esc(next.place)}` : ''}${next.personId ? ` · ${esc(personName(next.personId))}` : ''}</div></div>
-      ${eventsToday.length > 1 ? `<span class="tiny faint">ещё ${eventsToday.length - 1} сегодня</span>` : ''}
-    </div>`;
+      <div class="main"><div class="next-ev-title">${esc(next.title)}</div><div class="tiny muted">${esc(when)}${next.place && !/^https?:/.test(next.place) ? ` · ${esc(next.place)}` : ''}${next.personId ? ` · ${esc(personName(next.personId))}` : who.length ? ` · ${esc(who.slice(0, 3).join(', '))}${who.length > 3 ? ` +${who.length - 3}` : ''}` : ''}${next.gcal ? ' · Google' : ''}</div></div>
+      ${recFor ? `<a class="btn sm rec-cta" href="#/record?start=1&event=${esc(recFor.id)}" data-stop><span class="rec-dot-mini"></span> Записать</a>` : eventsToday.length > 1 ? `<span class="tiny faint">ещё ${eventsToday.length - 1} сегодня</span>` : ''}
+    </div>
+    ${next.gcal?.meetUrl && isToday ? `<div class="row wrap" style="gap:6px;margin-top:6px"><a class="chip xs" href="${esc(next.gcal.meetUrl)}" target="_blank" rel="noopener">${icon('link')} ссылка на созвон</a></div>` : ''}
+    ${next.prep ? `<details class="acc tiny next-prep"><summary>${icon('zap')} Памятка к встрече от модели</summary><div class="small cal-review">${reviewHtml(next.prep)}</div></details>` : ''}`;
   })();
+  const dayReview = reviewFor(`day:${d}`);
 
   // ---------- блоки (порядок/видимость настраиваются через меню «•••») ----------
   const q = quoteOfDay();
@@ -272,6 +280,10 @@ export async function render(root, { navigate }) {
           <div class="qfoot"><div class="grow ellipsis">— ${esc(q.author)}</div><div class="qidx">${q.custom ? 'из заметок' : 'пример'} · ${q.idx} / ${q.total}</div></div>
         </div>` },
     { id: 'next', title: 'Следующее событие', col: 1, html: `<div class="card next-card" data-block="next">${nextHtml}</div>` },
+    { id: 'calreview', title: 'Разбор дня по календарю', col: 1, html: dayReview && eventsToday.length ? `<div class="card">
+          <div class="section-title"><h2>${icon('zap')} Разбор дня</h2><span class="tiny muted">${eventsToday.length} ${plural(eventsToday.length, 'событие', 'события', 'событий')} · по календарю</span></div>
+          <div class="small cal-review">${reviewHtml(dayReview.text)}</div>
+        </div>` : '' },
     { id: 'focus', title: 'Фокус дня', col: 1, html: `<div class="card focus-card">
           <div class="section-title"><h2>${icon('target')} Фокус дня</h2><span class="tiny muted">${manualFocus ? 'выбрано вручную' : focus.length ? 'по приоритету · ★ чтобы выбрать свои' : ''}</span></div>
           ${focus.length || focusDone.length

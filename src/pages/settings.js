@@ -5,6 +5,7 @@ import { status as syncStatus, onChange as onSyncChange, enable as syncEnable, d
 import { aiConfig, setAiConfig, aiReady, testKey, MODELS, aiProvider, probeOllama, ollamaStatus } from '../ai.js';
 import { PAGES } from '../app.js';
 import { whoopStatus, refreshStatus as whoopRefresh, saveConfig as whoopSaveConfig, sync as whoopSync, disconnect as whoopDisconnect, connectUrl as whoopConnectUrl, isSyncing as whoopSyncing, lastSyncAt as whoopLastSync, whoopUsed } from '../whoop.js';
+import { gcalStatus, refreshStatus as gcalRefresh, addCalendar as gcalAdd, removeCalendar as gcalRemove, sync as gcalSync, isSyncing as gcalSyncing, lastSyncAt as gcalLastSync, googleEvents } from '../gcal.js';
 
 // Пресеты модулей: какие разделы включены в меню. Остальные остаются доступными (скрыты из меню).
 export const PRESETS = {
@@ -116,6 +117,35 @@ function openSyncModal() {
   });
 }
 
+// Google Календарь по секретной iCal-ссылке: ссылка хранится в cal/config.json на Mac (serve.py), события приходят в базу.
+function gcalBlock(s) {
+  const st = gcalStatus();
+  const local = !!(st && st.ok);
+  const nHere = googleEvents().length;
+  const toggles = `<div class="stack tight" style="margin-top:10px">
+      <label class="row tiny" style="gap:6px"><input type="checkbox" data-gcal-set="calPrepAuto" ${s.calPrepAuto !== false ? 'checked' : ''}> Модель на Mac сама готовит памятку к встречам ближайших полутора суток</label>
+      <label class="row tiny" style="gap:6px"><input type="checkbox" data-gcal-set="calRemind" ${s.calRemind !== false ? 'checked' : ''}> За 2 минуты до встречи предлагать «Записать»</label>
+    </div>`;
+  if (!local) return `<p class="muted small">Календарь подключается на Mac, где запущен start.command: там хранится секретная ссылка и оттуда читаются события. ${nHere ? `Сюда они уже приходят через синхронизацию: событий из Google — <b>${nHere}</b>.` : ''}</p>${toggles}`;
+  const steps = `<ol class="small muted stack tight" style="padding-left:18px;margin-top:8px">
+      <li>Откройте <b>calendar.google.com</b> с той почты. Слева в «Мои календари» наведите на нужный календарь → три точки → <b>«Настройки и общий доступ»</b>.</li>
+      <li>Прокрутите до <b>«Интеграция календаря»</b> и скопируйте <b>«Секретный адрес в формате iCal»</b> (длинная ссылка, заканчивается на basic.ics).</li>
+      <li>Вставьте её сюда. Ссылка остаётся только на этом Mac; события появятся в Плане и на главной, а через синхронизацию — на телефоне.</li>
+    </ol>
+    <form class="form" data-gcal-add style="margin-top:10px">
+      ${formRow(field({ name: 'url', label: 'Секретный адрес iCal', type: 'password', placeholder: 'https://calendar.google.com/calendar/ical/…/basic.ics', required: true }), field({ name: 'name', label: 'Название', placeholder: 'Работа' }))}
+      <button type="submit" class="btn">${icon('plus')} Подключить календарь</button>
+    </form>`;
+  const cals = st.calendars || [];
+  const last = gcalLastSync() || st.syncedAt;
+  const list = cals.length ? `<div class="list" style="margin:8px 0">${cals.map(c => `<div class="list-item"><div class="main"><div class="title small">${icon('calendar')} ${esc(c.name)}</div><div class="sub">${c.error ? `<span class="bad">${esc(c.error)}</span>` : `событий в ближайшие месяцы: ${c.events}`}</div></div><button type="button" class="icon-btn sm" data-gcal-remove="${esc(c.id)}" aria-label="Отключить календарь" data-tip="Отключить">${icon('trash')}</button></div>`).join('')}</div>
+    <div class="row wrap" style="gap:8px;align-items:center"><button type="button" class="btn secondary" data-gcal-sync ${gcalSyncing() ? 'disabled' : ''}>${icon('refresh')} ${gcalSyncing() ? 'Обновляю…' : 'Обновить сейчас'}</button><span class="tiny muted">${last ? `обновлено ${esc(fmtDate(String(last).slice(0, 10)))} ${String(last).slice(11, 16)} · само каждые 15 минут, пока ULTIMATE открыт на Mac` : ''}</span></div>` : '';
+  return `<p class="muted small" style="margin-bottom:8px">${cals.length ? 'Встречи из календаря видны в Плане и на главной; модель готовит к ним памятки и разбирает день и неделю; за 2 минуты до встречи приложение предлагает её записать.' : 'Подключите Google Календарь с другой почты: встречи появятся в Плане и на главной, модель будет готовить к ним памятки и разбирать неделю.'}</p>
+    ${list}
+    <details class="acc" ${cals.length ? '' : 'open'}><summary class="small">${cals.length ? 'Добавить ещё календарь' : 'Как подключить'}</summary>${steps}</details>
+    ${toggles}`;
+}
+
 function whoopBlock() {
   const st = whoopStatus();
   const local = st !== null;
@@ -218,6 +248,10 @@ export async function render(root) {
           <h3>WHOOP</h3>
           ${whoopBlock()}
         </div>
+        <div class="card" id="gcalCard">
+          <h3>Google Календарь</h3>
+          ${gcalBlock(s)}
+        </div>
         <div class="card" id="uiCard">
           <h3>Интерфейс</h3>
           ${uiBlock(s)}
@@ -306,6 +340,26 @@ export async function render(root) {
   appVersion().then(v => { const el = root.querySelector('[data-app-version]'); if (el) el.textContent = v || 'без офлайн-копии'; });
   on(root, 'click', '[data-check-update]', async (e, el) => { el.textContent = 'проверяю…'; const found = await checkUpdate().catch(() => false); el.textContent = found ? 'обновление найдено, перезагружаю…' : 'у вас последняя версия'; if (!found) setTimeout(() => { el.textContent = 'проверить обновление'; }, 3000); });
 
+  // Google Календарь: статус с локального сервера, подключение по ссылке, обновление, отключение
+  const paintGcal = () => { const c = root.querySelector('#gcalCard'); if (c) c.innerHTML = `<h3>Google Календарь</h3>${gcalBlock(db.settings())}`; };
+  window.addEventListener('ultimate:gcal', paintGcal);
+  gcalRefresh().catch(() => {}).then(paintGcal);
+  on(root, 'submit', '[data-gcal-add]', async (e, form) => {
+    e.preventDefault();
+    const d = formData(form); const btn = form.querySelector('button[type=submit]');
+    btn.disabled = true; btn.textContent = 'Проверяю ссылку и загружаю события…';
+    try { const r = await gcalAdd(String(d.url || '').trim(), String(d.name || '').trim()); toast(r.exists ? 'Этот календарь уже подключён' : `Календарь подключён: событий ${r.events ?? 0}`, 4000); }
+    catch (err) { toast(String(err.message || err), 7000); }
+    paintGcal();
+  });
+  on(root, 'click', '[data-gcal-remove]', async (e, el) => {
+    if (!confirm('Отключить этот календарь? Его события исчезнут из приложения (на телефоне — после синхронизации).')) return;
+    try { await gcalRemove(el.dataset.gcalRemove); toast('Календарь отключён'); } catch (err) { toast(String(err.message || err), 5000); }
+    paintGcal();
+  });
+  on(root, 'click', '[data-gcal-sync]', async () => { try { const r = await gcalSync(); toast(r ? `Календарь обновлён: событий ${r.events}` : 'Уже обновляется'); } catch (err) { toast(String(err.message || err), 5000); } });
+  on(root, 'change', '[data-gcal-set]', (e, el) => { db.setSettings({ [el.dataset.gcalSet]: el.checked }); });
+
   // WHOOP: статус с локального сервера, подключение, обновление, отключение
   const paintWhoop = () => { const c = root.querySelector('#whoopCard'); if (c) c.innerHTML = `<h3>WHOOP</h3>${whoopBlock()}`; };
   window.addEventListener('ultimate:whoop', paintWhoop);
@@ -369,5 +423,5 @@ export async function render(root) {
     await db.clearAll();
     toast('Все данные удалены');
   });
-  return () => { offInstall(); offSync(); window.removeEventListener('ultimate:whoop', paintWhoop); };
+  return () => { offInstall(); offSync(); window.removeEventListener('ultimate:whoop', paintWhoop); window.removeEventListener('ultimate:gcal', paintGcal); };
 }

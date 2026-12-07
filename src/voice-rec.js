@@ -21,7 +21,7 @@ export function logRemove(sessionId) { try { localStorage.setItem(LOG_KEY, JSON.
 export async function sessionStatus(sessionId) { const rows = await supa(`voice_sessions?id=eq.${encodeURIComponent(sessionId)}&select=blob,updated_at`); return rows?.[0]?.blob ? decryptJSON(rows[0].blob) : null; }
 
 let st = fresh();
-function fresh() { return { active: false, stopping: false, sessionId: null, seq: 0, startedAt: null, seconds: 0, sent: 0, queued: 0, error: '', status: null, statusAt: null, workerSilent: false, itemsSeen: 0, done: false, mime: '' }; }
+function fresh() { return { active: false, stopping: false, sessionId: null, seq: 0, startedAt: null, seconds: 0, sent: 0, queued: 0, error: '', status: null, statusAt: null, workerSilent: false, itemsSeen: 0, done: false, mime: '', eventId: null }; }
 export const state = () => st;
 const emit = () => window.dispatchEvent(new Event('ultimate:voice'));
 
@@ -34,14 +34,15 @@ export const canRecord = () => supported() && !!vaultId();
 
 function pickMime() { for (const m of ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg']) { try { if (MediaRecorder.isTypeSupported(m)) return m; } catch {} } return ''; }
 
-export async function start() {
+// eventId — встреча из календаря, к которой относится запись: итог привяжется к ней (cal-ai.js, linkRecordings).
+export async function start({ eventId = null } = {}) {
   if (st.active) return st;
   if (!supported()) throw new Error('Этот браузер не умеет записывать звук');
   if (!vaultId()) throw new Error('Включите синхронизацию в Настройках: запись уходит в то же облако, под тем же паролем');
   stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-  st = { ...fresh(), active: true, sessionId: uid(), startedAt: new Date().toISOString(), mime: pickMime() };
-  try { localStorage.setItem(LAST_KEY, JSON.stringify({ sessionId: st.sessionId, startedAt: st.startedAt })); } catch {}
-  logUpsert({ sessionId: st.sessionId, startedAt: st.startedAt, stoppedAt: null, seconds: 0 });
+  st = { ...fresh(), active: true, sessionId: uid(), startedAt: new Date().toISOString(), mime: pickMime(), eventId: eventId || null };
+  try { localStorage.setItem(LAST_KEY, JSON.stringify({ sessionId: st.sessionId, startedAt: st.startedAt, eventId: st.eventId })); } catch {}
+  logUpsert({ sessionId: st.sessionId, startedAt: st.startedAt, stoppedAt: null, seconds: 0, eventId: st.eventId });
   try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
   document.addEventListener('visibilitychange', onVisible);
   startSegment();
@@ -145,7 +146,7 @@ function looksComplete(bytes, mime, name) {
   return has(bytes.subarray(Math.max(0, bytes.length - span))) || has(bytes.subarray(0, Math.min(bytes.length, span)));
 }
 const mimeByName = (name) => ({ m4a: 'audio/mp4', mp4: 'audio/mp4', aac: 'audio/aac', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg', webm: 'audio/webm', caf: 'audio/x-caf' })[String(name || '').split('.').pop().toLowerCase()] || 'audio/mp4';
-export async function uploadFile(file, { onProgress } = {}) {
+export async function uploadFile(file, { onProgress, eventId = null } = {}) {
   if (st.active || st.stopping) throw new Error('Сначала остановите текущую запись');
   if (!vaultId()) throw new Error('Включите синхронизацию в Настройках: запись уходит в то же облако, под тем же паролем');
   if (!file || !file.size) throw new Error('Файл пустой');
@@ -156,8 +157,8 @@ export async function uploadFile(file, { onProgress } = {}) {
   const bytes = await readWhole(file);
   if (!looksComplete(bytes, mime, file.name)) throw new Error(`Файл неполный (${Math.round(file.size / 1024)} КБ, нет заголовка записи). Откройте запись в Диктофоне, дождитесь загрузки из iCloud и попробуйте снова`);
   const seconds = await audioSeconds(file);
-  st = { ...fresh(), sessionId: uid(), startedAt: new Date().toISOString(), seconds: seconds || 0, mime, uploading: true };
-  logUpsert({ sessionId: st.sessionId, startedAt: st.startedAt, stoppedAt: st.startedAt, seconds: seconds || 0, file: file.name });
+  st = { ...fresh(), sessionId: uid(), startedAt: new Date().toISOString(), seconds: seconds || 0, mime, uploading: true, eventId: eventId || null };
+  logUpsert({ sessionId: st.sessionId, startedAt: st.startedAt, stoppedAt: st.startedAt, seconds: seconds || 0, file: file.name, eventId: eventId || null });
   try { localStorage.setItem(LAST_KEY, JSON.stringify({ sessionId: st.sessionId, startedAt: st.startedAt })); } catch {}
   emit();
   try {
@@ -197,7 +198,7 @@ function stopPolling() { clearInterval(pollTimer); pollTimer = null; }
 // После перезагрузки страницы: показать итог последней записи
 export function resumeLast() {
   if (st.active || st.sessionId) return st;
-  try { const last = JSON.parse(localStorage.getItem(LAST_KEY) || 'null'); if (last?.sessionId && Date.now() - new Date(last.startedAt).getTime() < 6 * 3600 * 1000) { st = { ...fresh(), sessionId: last.sessionId, startedAt: last.startedAt }; startPolling(last.sessionId); } } catch {}
+  try { const last = JSON.parse(localStorage.getItem(LAST_KEY) || 'null'); if (last?.sessionId && Date.now() - new Date(last.startedAt).getTime() < 6 * 3600 * 1000) { st = { ...fresh(), sessionId: last.sessionId, startedAt: last.startedAt, eventId: last.eventId || null }; startPolling(last.sessionId); } } catch {}
   return st;
 }
 

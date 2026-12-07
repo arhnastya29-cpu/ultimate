@@ -5,17 +5,21 @@ import { esc, icon, toast, on, fmtDate, plural } from '../ui.js';
 import { renderMarkup } from './kb.js';
 import { status as syncStatus } from '../sync.js';
 import * as V from '../voice-rec.js';
+import { linkRecordings } from '../cal-ai.js';
 
 export const title = 'Запись';
 const KIND = { task: ['Задача', 'check'], agreement: ['Договорённость', 'users'], decision: ['Решение', 'target'], fact: ['Факт', 'info'] };
 const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 const ago = (t) => { const m = Math.round((Date.now() - t) / 1000); return m < 60 ? `${m} с назад` : `${Math.round(m / 60)} мин назад`; };
 
+let pendingEvent = null;   // встреча из адреса (#/record?event=…), к которой относится следующая запись
+const eventLine = (ev) => ev ? `<div class="rec-event tiny muted">${icon('calendar')} Встреча: <b>${esc(ev.title)}</b>${ev.time ? ` · ${esc(ev.time)}${ev.endTime ? `–${esc(ev.endTime)}` : ''}` : ''}${ev.gcal ? ' · из Google' : ''}</div>` : '';
 function view() {
   const st = V.state();
   const sync = syncStatus();
+  const curEvent = (st.eventId && db.get('events', st.eventId)) || (!st.sessionId ? pendingEvent : null);
   if (!V.supported()) return `<div class="rec"><div class="card"><div class="section-title"><h2>${icon('play')} Запись разговора</h2></div><p class="small muted">Этот браузер не умеет записывать звук. На iPhone откройте ULTIMATE в Safari или с экрана «Домой».</p></div>${historyView()}</div>`;
-  if (!sync.enabled) return `<div class="rec"><div class="card"><div class="section-title"><h2>${icon('play')} Запись разговора</h2></div><p class="small muted">Запись уходит в то же облако, что и синхронизация, под тем же паролем. Включите синхронизацию в Настройках на этом устройстве.</p><a class="btn" href="#/settings">${icon('settings')} Настройки</a></div>${historyView()}</div>`;
+  if (!sync.enabled) return `<div class="rec"><div class="card"><div class="section-title"><h2>${icon('play')} Запись разговора</h2></div>${eventLine(curEvent)}<p class="small muted">Запись уходит в то же облако, что и синхронизация, под тем же паролем. Включите синхронизацию в Настройках на этом устройстве.</p><a class="btn" href="#/settings">${icon('settings')} Настройки</a></div>${historyView()}</div>`;
   const s = st.status;
   const items = Array.isArray(s?.items) ? s.items : [];
   const live = st.active || st.stopping;
@@ -23,6 +27,7 @@ function view() {
     : s ? `<div class="tiny muted">${s.status === 'done' ? 'Разбор завершён' : s.status === 'processing' ? 'Компьютер разбирает…' : 'Компьютер слушает'}${s.asr ? ` · распознавание ${s.asr === 'cuda' ? 'на видеокарте' : 'на процессоре'}` : ''}${st.statusAt ? ` · ${ago(st.statusAt)}` : ''}</div>` : '<div class="tiny muted">Жду компьютер…</div>';
   return `<div class="rec">
     <div class="card rec-main" data-block="rec-main" data-block-title="Запись">
+      ${eventLine(curEvent)}
       <button type="button" class="rec-btn ${live ? 'on' : ''}" data-action="rec-toggle" ${st.stopping ? 'disabled' : ''} aria-label="${live ? 'Остановить' : 'Начать запись'}"><span class="rec-dot"></span></button>
       <div class="rec-timer">${live || st.sessionId ? mmss(st.seconds || Math.round((s?.seconds || 0))) : '00:00'}</div>
       <div class="small muted">${st.uploading ? 'Загружаю файл…' : st.stopping ? 'Отправляю последние куски…' : st.active ? `Слушаю · отправлено ${st.sent}${st.queued ? `, в очереди ${st.queued}` : ''}` : st.sessionId ? (st.sent && !s ? 'Файл отправлен, жду компьютер' : 'Запись остановлена') : 'Нажмите, чтобы начать. Телефон можно положить на стол; экран должен оставаться включённым.'}</div>
@@ -35,6 +40,7 @@ function view() {
     </div>
     ${s?.summary ? `<div class="card" data-block="rec-summary" data-block-title="Итог">
       <div class="section-title"><h2>${icon('zap')} ${esc(s.summary.title || 'Итог разговора')}</h2>${s.noteId ? `<a class="link" href="#/notes">в заметках</a>` : ''}</div>
+      ${st.eventId && db.get('events', st.eventId) ? `<div class="tiny muted" style="margin-bottom:6px">${icon('calendar')} Итог привязан к встрече «${esc(db.get('events', st.eventId).title)}»</div>` : ''}
       ${s.summary.summary ? `<div class="small" style="white-space:pre-wrap">${esc(s.summary.summary)}</div>` : ''}
       ${Array.isArray(s.summary.next) && s.summary.next.length ? `<div class="tiny muted" style="margin:8px 0 4px">Следующие шаги</div><ul class="tg-summary">${s.summary.next.map(x => `<li>${esc(typeof x === 'string' ? x : x.title || JSON.stringify(x))}</li>`).join('')}</ul>` : ''}
     </div>` : ''}
@@ -115,22 +121,24 @@ function historyView() {
 
 export async function render(root, { params }) {
   V.resumeLast();
+  pendingEvent = params?.event ? db.get('events', params.event) || null : null;
+  if (pendingEvent && V.state().sessionId && !V.state().active && !V.state().stopping && V.state().eventId !== pendingEvent.id) V.discard();   // прошлая запись закончена — готовим новую для этой встречи
   const draw = () => { root.innerHTML = `<div>
       <div class="page-head"><div><div class="eyebrow">Работа</div><h1>Запись</h1></div></div>
       ${view()}
     </div>`; const t = root.querySelector('[data-rec-transcript]'); if (t) t.scrollTop = t.scrollHeight; };
   draw();
-  const rerender = () => { const y = window.scrollY; draw(); window.scrollTo(0, y); };
+  const rerender = () => { const y = window.scrollY; try { linkRecordings(); } catch {} draw(); window.scrollTo(0, y); };
   on(root, 'click', '[data-action="rec-toggle"]', async () => {
     const st = V.state();
-    try { if (st.active) { await V.stop(); toast('Запись остановлена, компьютер доделает итог'); } else { if (st.sessionId) V.discard(); await V.start(); } }
+    try { if (st.active) { await V.stop(); toast('Запись остановлена, компьютер доделает итог'); } else { if (st.sessionId) V.discard(); await V.start({ eventId: pendingEvent?.id || null }); } }
     catch (e) { toast(String(e.message || e), 5000); }
     rerender();
   });
   on(root, 'click', '[data-action="rec-new"]', () => { V.discard(); rerender(); });
   on(root, 'change', '[data-rec-file]', async (e, el) => {
     const f = el.files?.[0]; if (!f) return;
-    try { if (V.state().sessionId && !V.state().active) V.discard(); await V.uploadFile(f, { onProgress: (t) => { uploadNote = t; rerender(); } }); uploadNote = ''; toast('Файл отправлен, компьютер разбирает запись'); }
+    try { if (V.state().sessionId && !V.state().active) V.discard(); await V.uploadFile(f, { eventId: pendingEvent?.id || null, onProgress: (t) => { uploadNote = t; rerender(); } }); uploadNote = ''; toast('Файл отправлен, компьютер разбирает запись'); }
     catch (err) { uploadNote = ''; toast(String(err.message || err), 6000); }
     rerender();
   });
@@ -143,6 +151,6 @@ export async function render(root, { params }) {
   on(root, 'click', '[data-action="rh-check"]', async (e, el) => { el.disabled = true; try { const st = await V.sessionStatus(el.dataset.id); histStatus.set(el.dataset.id, st || { status: 'none' }); if (!st) toast('Компьютер эту запись ещё не видел'); } catch (err) { toast('Не удалось проверить: ' + (err.message || err)); } rerender(); });
   const onV = () => rerender();
   window.addEventListener('ultimate:voice', onV);
-  if (params?.start === '1' && !V.state().active) { try { await V.start(); } catch (e) { toast(String(e.message || e), 5000); } rerender(); }
+  if (params?.start === '1' && !V.state().active) { try { if (V.state().sessionId) V.discard(); await V.start({ eventId: pendingEvent?.id || null }); } catch (e) { toast(String(e.message || e), 5000); } rerender(); }
   return () => window.removeEventListener('ultimate:voice', onV);
 }

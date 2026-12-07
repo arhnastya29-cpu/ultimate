@@ -20,7 +20,7 @@ export const COLLECTIONS = [
   'goals', 'tasks', 'projects', 'streams', 'visionItems',
   'shadowTasks', 'shadowNotes',
   'people', 'commitments', 'contacts',
-  'kbSections', 'kbPages', 'ideas', 'events', 'noteFolders',
+  'kbSections', 'kbPages', 'ideas', 'events', 'noteFolders', 'calReviews',
   'checkins', 'labTests', 'healthTodos', 'medications', 'medLogs',
   'workouts', 'workoutTemplates',
   'foods', 'meals', 'dayLogs',
@@ -56,6 +56,8 @@ export const DEFAULT_SETTINGS = {
   quotes: false,            // показывать послания/цитаты (рекомендации CEO с пометкой или встроенные)
   eveningFrom: 18,          // час, с которого на главной появляется вечерняя рефлексия
   noteSortAuto: true,       // модель на Mac сама раскладывает заметки по блокам (note-sort.js)
+  calPrepAuto: true,        // модель на Mac сама готовит памятки к встречам ближайших полутора суток (cal-ai.js)
+  calRemind: true,          // за 2 минуты до встречи предлагать «Записать»
   // --- модули и навигация ---
   preset: 'full',           // minimal | work | health | full | custom
   modules: {},              // { pageId: 'on' | 'off' | 'hidden' } — off: раздел выключен; hidden: скрыт из меню

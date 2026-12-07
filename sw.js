@@ -4,7 +4,7 @@
    Шрифты Google кэшируются по мере загрузки. Данные приложения живут в IndexedDB,
    service worker их не трогает.
    При любом изменении файлов в src/ поднимайте VERSION — старый кэш удалится. */
-const VERSION = 'lifeos-v71';
+const VERSION = 'lifeos-v72';
 const APP_SHELL = [
   "./",
   "index.html",
@@ -85,7 +85,9 @@ const APP_SHELL = [
   "src/css/space.css",
   "src/voice.js",
   "src/ui.js",
-  "src/whoop.js"
+  "src/whoop.js",
+  "src/gcal.js",
+  "src/cal-ai.js"
 ];
 
 self.addEventListener('install', (event) => {
