@@ -24,7 +24,7 @@ function view() {
   const items = Array.isArray(s?.items) ? s.items : [];
   const live = st.active || st.stopping;
   const worker = !st.sessionId ? '' : st.workerSilent && !s ? '<div class="small warn">Компьютер с распознаванием не отвечает. Запись сохраняется и будет разобрана, когда он включится (куски ждут в облаке сутки).</div>'
-    : s ? `<div class="tiny muted">${s.status === 'done' ? 'Разбор завершён' : s.status === 'processing' ? 'Компьютер разбирает…' : 'Компьютер слушает'}${s.asr ? ` · распознавание ${s.asr === 'cuda' ? 'на видеокарте' : 'на процессоре'}` : ''}${st.statusAt ? ` · ${ago(st.statusAt)}` : ''}</div>` : '<div class="tiny muted">Жду компьютер…</div>';
+    : s ? `<div class="tiny muted">${s.status === 'done' ? 'Разбор завершён' : s.status === 'processing' ? 'Компьютер разбирает…' : 'Компьютер слушает'}${s.asr ? ` · распознавание ${s.asr === 'cuda' ? 'на видеокарте' : s.asr === 'mlx' ? 'на Mac' : 'на процессоре'}` : ''}${st.statusAt ? ` · ${ago(st.statusAt)}` : ''}</div>` : '<div class="tiny muted">Жду компьютер…</div>';
   return `<div class="rec">
     <div class="card rec-main" data-block="rec-main" data-block-title="Запись">
       ${eventLine(curEvent)}

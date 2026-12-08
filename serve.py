@@ -8,12 +8,15 @@
   GET /__ping             -> {"ok": true}
   GET /__fetch/<метка>?url=...  -> тело страницы по адресу (только http/https, до 3 МБ); метка любая, чтобы браузер не кэшировал
   GET /__cal/status|sync|data, POST /__cal/config|remove -> календари по секретным iCal-ссылкам (cal/config.json, cal/data.json)
+  GET /__voice/status, POST /__voice/key|remove -> расшифровка записей на этом Mac (voice/worker.py; ключ в voice/config.json)
 
 Запускается из start.command; слушает только 127.0.0.1, наружу недоступен.
 """
+import atexit
 import gzip
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -125,6 +128,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._whoop(path.path[len('/__whoop/'):].split('/')[0], urllib.parse.parse_qs(path.query))
         if path.path.startswith('/__cal/'):
             return self._cal(path.path[len('/__cal/'):].split('/')[0], urllib.parse.parse_qs(path.query))
+        if path.path == '/__voice/status':
+            return self._json(200, VOICE.status())
         return super().do_GET()
 
     # ---- Google Календарь: секретные iCal-ссылки лежат в cal/config.json (не в репозитории), события — cal/data.json ----
@@ -248,6 +253,19 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(200 if r.get('ok') else 400, r)
             except Exception as e:
                 return self._json(400, {'ok': False, 'error': str(e)[:200]})
+        if path.path in ('/__voice/key', '/__voice/remove'):
+            # Ключ синхронизации для воркера расшифровки: приложение на этом Mac передаёт его из своего localStorage.
+            # Пароль не передаётся и не хранится; файл voice/config.json не попадает в репозиторий и наружу не отдаётся.
+            try:
+                n = int(self.headers.get('Content-Length') or 0)
+                body = json.loads(self.rfile.read(n).decode('utf-8') or '{}')
+                if path.path == '/__voice/remove':
+                    VOICE.remove()
+                    return self._json(200, {'ok': True, **VOICE.status()})
+                r = VOICE.set_key(body)
+                return self._json(200 if r.get('ok') else 400, {**r, **VOICE.status()})
+            except Exception as e:
+                return self._json(400, {'ok': False, 'error': str(e)[:200]})
         if path.path == '/__whoop/config':
             # Ключи приложения WHOOP из формы в Настройках: сохраняются только в whoop/config.json на этом Mac
             try:
@@ -306,6 +324,127 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header('X-Final-Url', final)
         self.end_headers()
         self.wfile.write(raw)
+
+
+class Voice:
+    """Воркер расшифровки записей (voice/worker.py) как дочерний процесс сервера: запускается, когда есть ключ
+    (voice/config.json) и окружение (voice/.venv от voice/setup.command), перезапускается при падении, умирает вместе
+    с сервером. Состояние воркер пишет в voice/state.json; ключ наружу не отдаётся никогда."""
+
+    def __init__(self, folder):
+        self.dir = folder
+        self.cfg_file = os.path.join(folder, 'config.json')
+        self.state_file = os.path.join(folder, 'state.json')
+        self.log_file = os.path.join(folder, 'worker.log')
+        self.py = os.path.join(folder, '.venv', 'bin', 'python')
+        self.proc = None
+        self.lock = threading.Lock()
+        self.last_exit = None
+
+    def _read(self, f, default):
+        try:
+            with open(f, encoding='utf-8') as h:
+                return json.load(h)
+        except Exception:
+            return default
+
+    def configured(self):
+        c = self._read(self.cfg_file, {})
+        return bool(c.get('vaultId') and (c.get('keyJwk') or {}).get('k'))
+
+    def running(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def set_key(self, body):
+        jwk = body.get('keyJwk') or {}
+        vid = str(body.get('vaultId', '')).strip()
+        if not vid or not isinstance(jwk, dict) or not jwk.get('k'):
+            return {'ok': False, 'error': 'Сначала включите синхронизацию в этом же окне: ключ берётся из неё'}
+        cfg = {'vaultId': vid, 'keyJwk': {'kty': jwk.get('kty', 'oct'), 'k': jwk['k'], 'alg': jwk.get('alg', 'A256GCM')},
+               'ollamaUrl': str(body.get('ollamaUrl') or 'http://127.0.0.1:11434'), 'ollamaModel': str(body.get('ollamaModel') or 'qwen2.5:14b'),
+               'lang': str(body.get('lang') or 'ru'), 'at': time.strftime('%Y-%m-%dT%H:%M:%S')}
+        os.makedirs(self.dir, exist_ok=True)
+        tmp = self.cfg_file + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as h:
+            json.dump(cfg, h, ensure_ascii=False)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, self.cfg_file)
+        self.stop()
+        self.ensure()
+        return {'ok': True}
+
+    def remove(self):
+        self.stop()
+        for f in (self.cfg_file, self.state_file):
+            try:
+                os.remove(f)
+            except Exception:
+                pass
+
+    def stop(self):
+        with self.lock:
+            if self.running():
+                try:
+                    self.proc.terminate()
+                    self.proc.wait(timeout=5)
+                except Exception:
+                    try:
+                        self.proc.kill()
+                    except Exception:
+                        pass
+            self.proc = None
+
+    def ensure(self):
+        """Запустить воркер, если должен работать и не работает."""
+        with self.lock:
+            if self.running():
+                return
+            if self.proc is not None:
+                self.last_exit = {'code': self.proc.returncode, 'at': time.strftime('%H:%M:%S')}
+                self.proc = None
+            if not self.configured() or not os.path.exists(self.py):
+                return
+            env = {**os.environ, 'ULTIMATE_CHILD': '1', 'PYTHONUNBUFFERED': '1'}
+            try:
+                if os.path.exists(self.log_file) and os.path.getsize(self.log_file) > 2_000_000:
+                    os.replace(self.log_file, self.log_file + '.1')
+                out = open(self.log_file, 'a', encoding='utf-8')
+                self.proc = subprocess.Popen([self.py, os.path.join(self.dir, 'worker.py')], cwd=self.dir, stdout=out, stderr=subprocess.STDOUT, env=env)
+            except Exception as e:
+                self.last_exit = {'code': None, 'error': str(e)[:200], 'at': time.strftime('%H:%M:%S')}
+
+    def loop(self):
+        time.sleep(3)
+        while True:
+            try:
+                self.ensure()
+            except Exception:
+                pass
+            time.sleep(10)
+
+    def log_tail(self, n=6):
+        try:
+            with open(self.log_file, encoding='utf-8', errors='ignore') as h:
+                lines = h.read().splitlines()
+            return lines[-n:]
+        except Exception:
+            return []
+
+    def status(self):
+        st = self._read(self.state_file, {})
+        fresh = False
+        try:
+            fresh = (time.time() - os.path.getmtime(self.state_file)) < 45
+        except Exception:
+            pass
+        return {'ok': True, 'configured': self.configured(), 'venv': os.path.exists(self.py), 'running': self.running(),
+                'alive': self.running() and fresh, 'asrReady': bool(st.get('asrReady')), 'asrError': st.get('asrError'),
+                'error': st.get('error'), 'processed': st.get('processed', 0), 'active': st.get('active', []), 'model': st.get('model'),
+                'llm': st.get('llm'), 'at': st.get('at'), 'lastExit': self.last_exit, 'log': self.log_tail(),
+                'lang': self._read(self.cfg_file, {}).get('lang', 'ru')}
+
+
+VOICE = Voice(os.path.join(ROOT, 'voice'))
 
 
 class Cal:
@@ -1052,6 +1191,10 @@ if __name__ == '__main__':
     print(f'ULTIMATE: http://127.0.0.1:{PORT}/')
     if TG_AUTO_MIN > 0:
         threading.Thread(target=tg_auto_loop, daemon=True).start()
+    # Воркер расшифровки живёт и умирает вместе с сервером (start.command убивает сервер по порту — SIGTERM)
+    threading.Thread(target=VOICE.loop, daemon=True).start()
+    atexit.register(VOICE.stop)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

@@ -5,6 +5,7 @@ import { status as syncStatus, onChange as onSyncChange, enable as syncEnable, d
 import { aiConfig, setAiConfig, aiReady, testKey, MODELS, aiProvider, probeOllama, ollamaStatus } from '../ai.js';
 import { PAGES } from '../app.js';
 import { whoopStatus, refreshStatus as whoopRefresh, saveConfig as whoopSaveConfig, sync as whoopSync, disconnect as whoopDisconnect, connectUrl as whoopConnectUrl, isSyncing as whoopSyncing, lastSyncAt as whoopLastSync, whoopUsed } from '../whoop.js';
+import { voiceWorkerStatus, refreshVoiceWorker, canHandKey, handKey as voiceHandKey, forgetKey as voiceForgetKey } from '../voice-worker.js';
 import { gcalStatus, refreshStatus as gcalRefresh, addCalendar as gcalAdd, removeCalendar as gcalRemove, sync as gcalSync, isSyncing as gcalSyncing, lastSyncAt as gcalLastSync, googleEvents } from '../gcal.js';
 
 // Пресеты модулей: какие разделы включены в меню. Остальные остаются доступными (скрыты из меню).
@@ -146,6 +147,31 @@ function gcalBlock(s) {
     ${toggles}`;
 }
 
+// Расшифровка записей на этом Mac: воркер voice/worker.py (Whisper на видеочипе Apple + локальная модель), статус с сервера
+function voiceBlock() {
+  const st = voiceWorkerStatus();
+  if (!st) return `<p class="muted small">Записи разговоров расшифровывает Mac, где запущен start.command: там Whisper распознаёт речь, а локальная модель пишет итог и находит задачи. Здесь настраивать нечего, итоги приходят через синхронизацию.</p>`;
+  const langSel = `<label class="row tiny" style="gap:6px;align-items:center">Язык речи <select data-voice-lang class="sm"><option value="ru" ${st.lang !== 'auto' && st.lang !== 'en' ? 'selected' : ''}>русский</option><option value="en" ${st.lang === 'en' ? 'selected' : ''}>английский</option><option value="auto" ${st.lang === 'auto' ? 'selected' : ''}>определять самому</option></select></label>`;
+  if (!st.venv) return `<p class="muted small" style="margin-bottom:8px">Записи с телефона будут расшифровываться прямо на этом Mac: распознавание речи (Whisper) и итог от локальной модели, без других компьютеров.</p>
+    <ol class="small muted stack tight" style="padding-left:18px"><li>Один раз запустите <b>voice/setup.command</b> в папке приложения (двойной клик): он поставит распознавание речи, примерно 2 ГБ, нужен интернет.</li><li>Вернитесь сюда и нажмите «Проверить».</li></ol>
+    <button type="button" class="btn secondary" data-voice-refresh style="margin-top:8px">${icon('refresh')} Проверить</button>`;
+  if (!st.configured) return `<p class="muted small" style="margin-bottom:8px">Распознавание установлено. Осталось передать воркеру ключ синхронизации: тот же, которым зашифрованы записи. Он берётся из этого окна и остаётся на Mac, пароль никуда не вводится.</p>
+    ${canHandKey() ? '' : '<p class="small bad">Сначала включите синхронизацию выше: без неё записи не ходят.</p>'}
+    <div class="row wrap" style="gap:10px;align-items:center">${langSel}<button type="button" class="btn" data-voice-hand ${canHandKey() ? '' : 'disabled'}>${icon('zap')} Передать ключ и запустить</button></div>
+    <p class="tiny muted" style="margin-top:8px">Если расшифровка раньше шла на другом компьютере, выключите там воркер: иначе записи будут разбирать вдвоём.</p>`;
+  const asr = st.asrReady ? '<span class="good">распознавание готово</span>' : st.asrError ? `<span class="bad">распознавание не загрузилось: ${esc(st.asrError)}</span>` : (st.alive ? 'загружает модель распознавания…' : '');
+  const state = st.alive ? '<span class="good">Воркер работает</span>' : st.running ? 'Воркер запускается…' : '<span class="bad">Воркер не запущен</span>';
+  const act = (st.active || []).length ? `<div class="tiny">Сейчас: ${st.active.map(a => `${a.id.startsWith('dict_') ? 'диктовка' : 'запись'} · ${a.status === 'processing' ? 'разбирает' : 'слушает'} · ${Math.round(a.seconds / 60)} мин · пунктов ${a.items}`).join('; ')}</div>` : '';
+  return `<p class="small" style="margin-bottom:6px">${state}${asr ? ` · ${asr}` : ''} · разобрано записей: <b>${st.processed || 0}</b></p>
+    ${st.error ? `<p class="small bad">${esc(st.error)}</p>` : ''}
+    ${st.lastExit && !st.running ? `<p class="tiny bad">Воркер завершился (${esc(String(st.lastExit.error || st.lastExit.code))}) в ${esc(st.lastExit.at)}; сервер перезапустит его сам.</p>` : ''}
+    ${act}
+    <p class="tiny muted" style="margin:6px 0 8px">Whisper ${esc(String(st.model || '').split('/').pop())} на видеочипе Mac · итог и задачи: ${esc(st.llm || 'локальная модель')} · запись с телефона появится как заметка с 🎙, задачи с тегом «голос».</p>
+    <div class="row wrap" style="gap:10px;align-items:center">${langSel}<button type="button" class="btn secondary" data-voice-refresh>${icon('refresh')} Обновить</button><button type="button" class="btn secondary" data-voice-forget>${icon('trash')} Отключить</button></div>
+    ${(st.log || []).length ? `<details class="acc" style="margin-top:8px"><summary class="tiny muted">Журнал воркера</summary><pre class="tiny muted" style="white-space:pre-wrap;margin-top:6px">${esc(st.log.join('\n'))}</pre></details>` : ''}
+    <p class="tiny muted" style="margin-top:8px">Если расшифровка раньше шла на другом компьютере, выключите там воркер: иначе записи будут разбирать вдвоём.</p>`;
+}
+
 function whoopBlock() {
   const st = whoopStatus();
   const local = st !== null;
@@ -252,6 +278,10 @@ export async function render(root) {
           <h3>Google Календарь</h3>
           ${gcalBlock(s)}
         </div>
+        <div class="card" id="voiceCard">
+          <h3>Расшифровка записей на этом Mac</h3>
+          ${voiceBlock()}
+        </div>
         <div class="card" id="uiCard">
           <h3>Интерфейс</h3>
           ${uiBlock(s)}
@@ -340,6 +370,23 @@ export async function render(root) {
   appVersion().then(v => { const el = root.querySelector('[data-app-version]'); if (el) el.textContent = v || 'без офлайн-копии'; });
   on(root, 'click', '[data-check-update]', async (e, el) => { el.textContent = 'проверяю…'; const found = await checkUpdate().catch(() => false); el.textContent = found ? 'обновление найдено, перезагружаю…' : 'у вас последняя версия'; if (!found) setTimeout(() => { el.textContent = 'проверить обновление'; }, 3000); });
 
+  // Расшифровка записей: статус воркера с локального сервера, передача ключа, отключение
+  const paintVoice = () => { const c = root.querySelector('#voiceCard'); if (c) c.innerHTML = `<h3>Расшифровка записей на этом Mac</h3>${voiceBlock()}`; };
+  window.addEventListener('ultimate:voiceworker', paintVoice);
+  refreshVoiceWorker();
+  const voiceTimer = setInterval(() => { if (voiceWorkerStatus()) refreshVoiceWorker(); }, 15000);
+  on(root, 'click', '[data-voice-refresh]', async (e, el) => { el.disabled = true; await refreshVoiceWorker(); });
+  on(root, 'click', '[data-voice-hand]', async (e, el) => {
+    el.disabled = true;
+    try { await voiceHandKey({ lang: root.querySelector('[data-voice-lang]')?.value || 'ru' }); toast('Ключ передан, воркер запускается'); }
+    catch (err) { toast(String(err.message || err), 6000); el.disabled = false; }
+  });
+  on(root, 'change', '[data-voice-lang]', async (e, el) => { if (!voiceWorkerStatus()?.configured) return; try { await voiceHandKey({ lang: el.value }); toast('Язык сохранён, воркер перезапущен'); } catch (err) { toast(String(err.message || err), 5000); } });
+  on(root, 'click', '[data-voice-forget]', async () => {
+    if (!confirm('Отключить расшифровку на этом Mac? Ключ будет удалён с Mac, воркер остановлен. Записи с телефона останутся ждать в облаке.')) return;
+    try { await voiceForgetKey(); toast('Расшифровка на Mac отключена'); } catch (err) { toast(String(err.message || err), 5000); }
+  });
+
   // Google Календарь: статус с локального сервера, подключение по ссылке, обновление, отключение
   const paintGcal = () => { const c = root.querySelector('#gcalCard'); if (c) c.innerHTML = `<h3>Google Календарь</h3>${gcalBlock(db.settings())}`; };
   window.addEventListener('ultimate:gcal', paintGcal);
@@ -423,5 +470,5 @@ export async function render(root) {
     await db.clearAll();
     toast('Все данные удалены');
   });
-  return () => { offInstall(); offSync(); window.removeEventListener('ultimate:whoop', paintWhoop); window.removeEventListener('ultimate:gcal', paintGcal); };
+  return () => { offInstall(); offSync(); clearInterval(voiceTimer); window.removeEventListener('ultimate:voiceworker', paintVoice); window.removeEventListener('ultimate:whoop', paintWhoop); window.removeEventListener('ultimate:gcal', paintGcal); };
 }

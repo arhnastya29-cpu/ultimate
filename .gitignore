@@ -15,3 +15,10 @@ whoop/state.txt
 
 # Календари (Google по секретной iCal-ссылке): ссылка и события остаются на Mac
 cal/
+
+# Расшифровка записей на Mac: ключ синхронизации, состояние, журнал и окружение воркера остаются на Mac
+voice/config.json
+voice/state.json
+voice/*.log
+voice/*.tmp
+voice/.venv/
